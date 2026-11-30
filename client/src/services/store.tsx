@@ -180,6 +180,31 @@ const uid = () => Math.random().toString(36).slice(2, 9)
 const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
 const day = (d: number) => new Date(Date.now() + d * 86400_000).toISOString().slice(0, 10)
 
+/**
+ * Durasi link voting & saran kritik: paling lama 3 hari sejak link dibuat.
+ * Pesan anonim tidak dibatasi. Batas dihitung dari tanggal pembuatan link
+ * (createdAt), bukan dari tanggal mulai — link yang dibuat hari ini paling
+ * lambat berakhir 3 hari lagi, walau tanggal mulainya diundur.
+ */
+export const MAX_LINK_DAYS = 3
+/** Jenis link yang durasinya dibatasi 3 hari sejak dibuat. */
+export const isCappedKind = (kind: Kind) => kind === 'vote' || kind === 'feedback'
+/** Tambah N hari ke tanggal 'YYYY-MM-DD' (aritmetika tanggal lokal). */
+export const addDays = (dateStr: string, days: number): string => {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const dt = new Date(y, m - 1, d + days)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`
+}
+/** Tanggal terakhir link boleh berakhir: tanggal dibuat + 3 hari. */
+export const linkMaxEndDate = (createdAt: string): string =>
+  addDays(createdAt.slice(0, 10), MAX_LINK_DAYS)
+/** True bila hari ini sudah lewat 3 hari sejak link dibuat (vote/feedback). */
+export const linkPastMaxDuration = (it: Interaction): boolean => {
+  if (!isCappedKind(it.kind) || !it.createdAt) return false
+  return new Date().toISOString().slice(0, 10) > linkMaxEndDate(it.createdAt)
+}
+
 const seedUsers: (User & { password: string })[] = [
   { id: 'u1', username: 'admin', email: 'admin@forafa.app', role: 'Administrator', password: 'admin12345', provider: 'password' },
   { id: 'u2', username: 'forafa', email: 'rina@desa-mekar.id', role: 'User', password: 'forafa123', provider: 'password' },
@@ -838,12 +863,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         apiCall(`/users/${id}`, { method: 'DELETE' })
       },
       addInteraction: (i, ownerIdOverride) => {
+        const createdAt = new Date().toISOString()
+        // Voting & saran kritik: berakhir kosong = pakai batas 3 hari sejak
+        // dibuat; bila diisi lebih lama, potong ke batas itu.
+        const end = isCappedKind(i.kind)
+          ? (!i.end || i.end > linkMaxEndDate(createdAt) ? linkMaxEndDate(createdAt) : i.end)
+          : i.end
         const n: Interaction = {
           ...i,
+          end,
           id: uid(),
           ownerId: ownerIdOverride ?? sessionId ?? '',
           slug: (i.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'link') + '-' + uid().slice(0, 3),
-          createdAt: new Date().toISOString(),
+          createdAt,
         }
         setInteractions((p) => [n, ...p])
 
@@ -866,12 +898,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return n
       },
       updateInteraction: (id, patch) => {
-        setInteractions((p) => p.map((x) => (x.id === id ? { ...x, ...patch } : x)))
+        // Voting & saran kritik: tanggal berakhir tidak boleh lewat 3 hari
+        // sejak link dibuat — potong ke batas itu sebelum disimpan (lokal
+        // maupun backend), supaya aturan berlaku juga untuk edit.
+        const current = interactions.find((x) => x.id === id)
+        const clamped: Partial<Interaction> = { ...patch }
+        if (current && isCappedKind(current.kind) && patch.end && patch.end > linkMaxEndDate(current.createdAt)) {
+          clamped.end = linkMaxEndDate(current.createdAt)
+        }
+        setInteractions((p) => p.map((x) => (x.id === id ? { ...x, ...clamped } : x)))
 
         // Asynchronously update in backend
         apiCall(`/interactions/${id}`, {
           method: 'PATCH',
-          body: JSON.stringify(patch),
+          body: JSON.stringify(clamped),
         })
       },
       removeInteraction: (id) => {

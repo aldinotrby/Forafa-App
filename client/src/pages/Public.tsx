@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useStore, type Interaction, type Response, type VoteQuestion } from '../services/store'
+import { linkPastMaxDuration, useStore, type Interaction, type Response, type VoteQuestion } from '../services/store'
 import { initGoogleSignIn, isGoogleConfigured } from '../services/googleAuth'
 import {
   clearVoter,
@@ -203,7 +203,9 @@ export default function Public({ slug }: { slug: string }) {
   const [warn, setWarn] = useState('')
 
   const today = new Date().toISOString().slice(0, 10)
-  const closed = !!it && (!it.active || (it.start && today < it.start) || (it.end && today > it.end))
+  // Voting & saran kritik juga tertutup bila sudah lewat 3 hari sejak link
+  // dibuat — walau tanggal berakhirnya diisi lebih jauh (mis. link lama).
+  const closed = !!it && (!it.active || (it.start && today < it.start) || (it.end && today > it.end) || linkPastMaxDuration(it))
 
   // Interaksi jenis 'anon' selalu anonim — pilihan identitas dikunci.
   const forcedAnon = it?.kind === 'anon'

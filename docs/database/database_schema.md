@@ -84,6 +84,8 @@ Menyimpan data master entitas bisnis utama: formulir partisipasi publik (Voting,
 | `active` | `TINYINT(1)` | NO | `1` | Status aktif formulir (1 = Aktif, 0 = Nonaktif) |
 | `start` | `VARCHAR(30)` | YES | `NULL` | Tanggal mulai aktif (Format: `YYYY-MM-DD`) |
 | `end` | `VARCHAR(30)` | YES | `NULL` | Tanggal berakhir aktif (Format: `YYYY-MM-DD`) |
+| `start_at` | `DATETIME` | YES | `NULL` | Waktu mulai voting presisi detik (UTC). Indeks: `idx_interactions_period` |
+| `end_at` | `DATETIME` | YES | `NULL` | Waktu berakhir voting presisi detik (UTC). Indeks: `idx_interactions_period` |
 | `options` | `JSON` | NO | `[]` | Opsi pilihan voting atau kategori default (JSON array) |
 | `created_at` | `DATETIME` | NO | `CURRENT_TIMESTAMP` | Waktu pembuatan formulir |
 
@@ -127,15 +129,23 @@ Menyimpan data masukan suara, aspirasi, atau pesan anonim dari masyarakat publik
 ---
 
 ## 📋 6. Tabel: `response_identities`
-Menyimpan data identitas peserta pemilih secara terpisah dari tabel jawaban voting untuk menegakkan privasi dan kerahasiaan suara pemilih (*secret ballot*).
+Menyimpan data identitas peserta pemilih secara terpisah dari tabel jawaban voting untuk menegakkan privasi (*secret ballot*) sekaligus menangani kasus identitas kembar / nama yang sama. Kolom `name` dan `normalized_name` **tidak bersifat unik** agar dua orang bernama sama tetap dapat berpartisipasi menggunakan identitas platform unik masing-masing.
 
 | Nama Kolom | Tipe Data | Nullable | Default | Keterangan & Constraints |
 | :--- | :--- | :--- | :--- | :--- |
 | `id` | `VARCHAR(50)` | NO | - | **Primary Key**. Format: `ri_[hex]` |
 | `response_id` | `VARCHAR(50)` | NO | - | **Foreign Key** -> `responses(id)` ON DELETE CASCADE. **Unique Index** (`uk_response_identities_response`) |
 | `interaction_id` | `VARCHAR(50)` | NO | - | **Foreign Key** -> `interactions(id)` ON DELETE CASCADE. Indeks: `idx_response_identities_interaction` |
-| `name` | `VARCHAR(100)` | YES | `NULL` | Nama asli yang dimasukkan responden (jika ada) |
+| `unique_identity_key` | `VARCHAR(128)` | YES | `NULL` | Kunci identitas unik sesuai aturan platform (`google:<hash>`, `whatsapp:<hash>`, `user:<id>`). **Unique Index** (`uk_ri_platform_identity`) |
+| `identity_provider` | `VARCHAR(30)` | NO | `'unverified'` | Sumber identitas: `'google'`, `'whatsapp'`, `'user'`, `'unverified'`, `'anonymous_unverified'` |
+| `name` | `VARCHAR(100)` | YES | `NULL` | Nama asli yang dimasukkan responden (TIDAK unik) |
+| `normalized_name` | `VARCHAR(100)` | YES | `NULL` | Nama ternormalisasi (*lowercase*, *collapsed spaces*) untuk deteksi data sama (TIDAK unik). Indeks: `idx_ri_normalized_name` |
 | `is_anonymous` | `TINYINT(1)` | NO | `0` | Status privasi pemilih (1 = Memilih Anonymous, 0 = Memperlihatkan Nama). Indeks: `idx_response_identities_is_anonymous` |
+| `ip_hash` | `VARCHAR(64)` | YES | `NULL` | Hash SHA-256 alamat IP client |
+| `device_fingerprint` | `VARCHAR(64)` | YES | `NULL` | Hash SHA-256 sidik jari perangkat / User-Agent |
+| `extra_attributes` | `JSON` | YES | `NULL` | Atribut pendukung opsional (misal: `birth_date`, `rt_rw`) |
+| `verification_status` | `VARCHAR(30)` | NO | `'verified'` | Status verifikasi: `'verified'`, `'needs_manual_review'`, `'confirmed_distinct'`, `'confirmed_duplicate'` |
+| `duplicate_reason` | `VARCHAR(255)` | YES | `NULL` | Penjelasan deteksi kembar / duplikasi |
 | `created_at` | `DATETIME` | NO | `CURRENT_TIMESTAMP` | Waktu pencatatan identitas |
 
 ---

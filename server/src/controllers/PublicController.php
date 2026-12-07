@@ -20,6 +20,7 @@ require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
 require_once __DIR__ . '/../utils/JWT.php';
 require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../config/config.php';
 
 class PublicController {
     /**
@@ -59,12 +60,31 @@ class PublicController {
             ApiResponse::error("Link interaksi tidak ditemukan.", 404);
         }
 
-        if (Interaction::isClosed($interaction)) {
-            ApiResponse::error("Interaksi ini sedang ditutup atau di luar periode aktif.", 400);
+        $input = json_decode(file_get_contents('php://input'), true) ?: [];
+
+        // 0. Validasi Anti-Manipulasi Waktu dari Frontend & Periode Waktu Server
+        $tamperError = Interaction::detectClientTimeManipulation($input, $slug);
+        if ($tamperError !== null) {
+            ApiResponse::error($tamperError, 403);
         }
 
-        $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        $periodStatus = Interaction::getPeriodStatus($interaction);
+        if ($periodStatus['is_closed']) {
+            $code = ($periodStatus['status'] === 'disabled') ? 400 : 403;
+            ApiResponse::error($periodStatus['message'] ?? "Interaksi ini sedang ditutup atau di luar periode aktif.", $code);
+        }
+
+        // 1. Anti-Spam Inspection (Honeypot, Bot timing, Scanner UA)
+        SpamProtectionMiddleware::inspect($input);
+
+        // 1b. AI Prohibition & Strict Server-Side Input Rules
         $kind = $interaction['kind'];
+        InputPolicyMiddleware::enforcePublicSubmission($db, $input, $kind, "/public/{$slug}/submit");
+
+        // 2. Rate Limiting per IP + Slug
+        $config = require __DIR__ . '/../config/config.php';
+        $submitMax = (int)($config['rate_limit']['submit_max_requests'] ?? 5);
+        RateLimitMiddleware::enforce("submit_vote:{$slug}", $submitMax, 60);
 
         // ------------------------------------------------------------------
         // ANTI-SPAM: deteksi honeypot, submit terlalu cepat, dan UA scanner
@@ -96,6 +116,31 @@ class PublicController {
         } else {
             $isAnonymous = false;
         }
+
+        // 3. Resolusi Identitas Platform (Tidak menggunakan nama sebagai identitas unik)
+        // Mendukung Google OAuth, WhatsApp OTP, Akun Platform, maupun fallback sinyal non-unik
+        $authUser = AuthMiddleware::getOptionalUser();
+        $resolvedIdentity = IdentityResolver::resolvePlatformIdentity(
+            $db,
+            $interaction,
+            $input,
+            $authUser,
+            $isAnonymous
+        );
+
+        if (!empty($resolvedIdentity['error'])) {
+            ApiResponse::error($resolvedIdentity['error'], (int)($resolvedIdentity['status_code'] ?? 409));
+        }
+
+        // 4. Evaluasi Kembar / Kesamaan Data & Kebutuhan Pemeriksaan Manual
+        $twinEvaluation = IdentityResolver::evaluateTwinOrSameData(
+            $db,
+            $interaction,
+            $resolvedIdentity,
+            $name,
+            $isAnonymous,
+            $input
+        );
 
         $savedAnswers = [];
         $verifiedGoogleKey = null;

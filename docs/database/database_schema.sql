@@ -47,7 +47,9 @@ CREATE TABLE `users` (
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_users_username` (`username`),
-  UNIQUE KEY `uk_users_email` (`email`)
+  UNIQUE KEY `uk_users_email` (`email`),
+  CONSTRAINT `chk_users_role` CHECK (`role` IN ('Administrator', 'User')),
+  CONSTRAINT `chk_users_username_len` CHECK (CHAR_LENGTH(`username`) >= 3)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
@@ -84,13 +86,19 @@ CREATE TABLE `interactions` (
   `active` TINYINT(1) NOT NULL DEFAULT 1,
   `start` VARCHAR(30) NULL,
   `end` VARCHAR(30) NULL,
+  `start_at` DATETIME NULL,
+  `end_at` DATETIME NULL,
   `options` JSON NOT NULL,
   `recommendation_enabled` TINYINT(1) NOT NULL DEFAULT 0,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_interactions_slug` (`slug`),
   KEY `idx_interactions_owner_id` (`owner_id`),
-  CONSTRAINT `fk_interactions_owner` FOREIGN KEY (`owner_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+  KEY `idx_interactions_period` (`start_at`, `end_at`),
+  CONSTRAINT `fk_interactions_owner` FOREIGN KEY (`owner_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `chk_interactions_kind` CHECK (`kind` IN ('vote', 'feedback', 'anon')),
+  CONSTRAINT `chk_interactions_title_len` CHECK (CHAR_LENGTH(TRIM(`title`)) >= 3),
+  CONSTRAINT `chk_interactions_period` CHECK (`end_at` IS NULL OR `start_at` IS NULL OR `end_at` > `start_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
@@ -139,21 +147,36 @@ CREATE TABLE `responses` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
--- 6. Table: response_identities (Pemisahan Data Identitas Pemilih)
+-- 6. Table: response_identities (Pemisahan Data Identitas Pemilih & Anti-Kembar)
+-- Catatan: Kolom `name` & `normalized_name` TIDAK unik agar dua orang kembar/bernama
+-- sama tetap dapat berpartisipasi dengan `unique_identity_key` platform masing-masing.
 -- ------------------------------------------------------------------------------
 CREATE TABLE `response_identities` (
   `id` VARCHAR(50) NOT NULL,
   `response_id` VARCHAR(50) NOT NULL,
   `interaction_id` VARCHAR(50) NOT NULL,
+  `unique_identity_key` VARCHAR(128) NULL,
+  `identity_provider` VARCHAR(30) NOT NULL DEFAULT 'unverified',
   `name` VARCHAR(100) NULL,
+  `normalized_name` VARCHAR(100) NULL,
   `is_anonymous` TINYINT(1) NOT NULL DEFAULT 0,
+  `ip_hash` VARCHAR(64) NULL,
+  `device_fingerprint` VARCHAR(64) NULL,
+  `extra_attributes` JSON NULL,
+  `verification_status` VARCHAR(30) NOT NULL DEFAULT 'verified',
+  `duplicate_reason` VARCHAR(255) NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_response_identities_response` (`response_id`),
+  UNIQUE KEY `uk_ri_platform_identity` (`interaction_id`, `unique_identity_key`),
   KEY `idx_response_identities_interaction` (`interaction_id`),
   KEY `idx_response_identities_is_anonymous` (`is_anonymous`),
+  KEY `idx_ri_normalized_name` (`interaction_id`, `normalized_name`),
+  KEY `idx_ri_verification_status` (`verification_status`),
   CONSTRAINT `fk_response_identities_response` FOREIGN KEY (`response_id`) REFERENCES `responses` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_response_identities_interaction` FOREIGN KEY (`interaction_id`) REFERENCES `interactions` (`id`) ON DELETE CASCADE
+  CONSTRAINT `fk_response_identities_interaction` FOREIGN KEY (`interaction_id`) REFERENCES `interactions` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `chk_ri_provider` CHECK (`identity_provider` IN ('google', 'whatsapp', 'user', 'unverified', 'anonymous_unverified')),
+  CONSTRAINT `chk_ri_verification_status` CHECK (`verification_status` IN ('verified', 'needs_manual_review', 'confirmed_distinct', 'confirmed_duplicate'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
@@ -291,12 +314,12 @@ INSERT INTO `users` (`id`, `username`, `email`, `password_hash`, `role`, `create
 ('u3', 'budi_rw', 'budi@rw05.id', '$2y$10$VqqUhYBx1T4VgjY/VFK25e8OBpWVsv17383couDyfUJK2sANEqQDK', 'User', NOW() - INTERVAL 25 DAY);
 
 -- Seed Interactions
-INSERT INTO `interactions` (`id`, `owner_id`, `kind`, `title`, `description`, `slug`, `active`, `start`, `end`, `options`, `created_at`) VALUES
-('i1', 'u2', 'vote', 'Pilih nama taman baru RW 05', 'Warga memilih satu nama untuk taman yang baru diresmikan.', 'taman-rw05', 1, DATE_FORMAT(NOW() - INTERVAL 3 DAY, '%Y-%m-%d'), DATE_FORMAT(NOW() + INTERVAL 10 DAY, '%Y-%m-%d'), '["Taman Mekar Asri", "Taman Bhineka", "Taman Sudirman Hijau", "Taman Cahaya"]', NOW() - INTERVAL 3 DAY),
-('i2', 'u2', 'feedback', 'Kritik & Saran layanan posyandu', 'Sampaikan masukan agar layanan posyandu semakin nyaman.', 'posyandu', 1, DATE_FORMAT(NOW() - INTERVAL 14 DAY, '%Y-%m-%d'), DATE_FORMAT(NOW() + INTERVAL 30 DAY, '%Y-%m-%d'), '["Jadwal", "Fasilitas", "Petugas"]', NOW() - INTERVAL 8 DAY),
-('i3', 'u2', 'anon', 'Kotak suara warga', 'Tulis apa saja tanpa menampilkan identitas Anda.', 'kotak-suara', 1, DATE_FORMAT(NOW() - INTERVAL 30 DAY, '%Y-%m-%d'), DATE_FORMAT(NOW() + INTERVAL 60 DAY, '%Y-%m-%d'), '[]', NOW() - INTERVAL 16 DAY),
-('i4', 'u3', 'vote', 'Pilih pengurus RT baru', 'Pemilihan lengkap kepengurusan RT periode 2026-2028.', 'pilih-ketua-rt', 1, DATE_FORMAT(NOW() - INTERVAL 1 DAY, '%Y-%m-%d'), DATE_FORMAT(NOW() + INTERVAL 7 DAY, '%Y-%m-%d'), '["Pak Suryo", "Bu Ratna", "Pak Hasan"]', NOW() - INTERVAL 1 DAY),
-('i5', 'u3', 'feedback', 'Masukan kebersihan lingkungan', 'Sampaikan saran untuk program kebersihan RW.', 'kebersihan-rw', 1, DATE_FORMAT(NOW() - INTERVAL 5 DAY, '%Y-%m-%d'), DATE_FORMAT(NOW() + INTERVAL 25 DAY, '%Y-%m-%d'), '["Jadwal", "Peralatan", "Petugas"]', NOW() - INTERVAL 5 DAY);
+INSERT INTO `interactions` (`id`, `owner_id`, `kind`, `title`, `description`, `slug`, `active`, `start`, `end`, `start_at`, `end_at`, `options`, `created_at`) VALUES
+('i1', 'u2', 'vote', 'Pilih nama taman baru RW 05', 'Warga memilih satu nama untuk taman yang baru diresmikan.', 'taman-rw05', 1, DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 3 DAY, '%Y-%m-%d'), DATE_FORMAT(UTC_TIMESTAMP() + INTERVAL 10 DAY, '%Y-%m-%d'), UTC_TIMESTAMP() - INTERVAL 3 DAY, UTC_TIMESTAMP() + INTERVAL 10 DAY, '["Taman Mekar Asri", "Taman Bhineka", "Taman Sudirman Hijau", "Taman Cahaya"]', NOW() - INTERVAL 3 DAY),
+('i2', 'u2', 'feedback', 'Kritik & Saran layanan posyandu', 'Sampaikan masukan agar layanan posyandu semakin nyaman.', 'posyandu', 1, DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 14 DAY, '%Y-%m-%d'), DATE_FORMAT(UTC_TIMESTAMP() + INTERVAL 30 DAY, '%Y-%m-%d'), UTC_TIMESTAMP() - INTERVAL 14 DAY, UTC_TIMESTAMP() + INTERVAL 30 DAY, '["Jadwal", "Fasilitas", "Petugas"]', NOW() - INTERVAL 8 DAY),
+('i3', 'u2', 'anon', 'Kotak suara warga', 'Tulis apa saja tanpa menampilkan identitas Anda.', 'kotak-suara', 1, DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 30 DAY, '%Y-%m-%d'), DATE_FORMAT(UTC_TIMESTAMP() + INTERVAL 60 DAY, '%Y-%m-%d'), UTC_TIMESTAMP() - INTERVAL 30 DAY, UTC_TIMESTAMP() + INTERVAL 60 DAY, '[]', NOW() - INTERVAL 16 DAY),
+('i4', 'u3', 'vote', 'Pilih pengurus RT baru', 'Pemilihan lengkap kepengurusan RT periode 2026-2028.', 'pilih-ketua-rt', 1, DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 1 DAY, '%Y-%m-%d'), DATE_FORMAT(UTC_TIMESTAMP() + INTERVAL 7 DAY, '%Y-%m-%d'), UTC_TIMESTAMP() - INTERVAL 1 DAY, UTC_TIMESTAMP() + INTERVAL 7 DAY, '["Pak Suryo", "Bu Ratna", "Pak Hasan"]', NOW() - INTERVAL 1 DAY),
+('i5', 'u3', 'feedback', 'Masukan kebersihan lingkungan', 'Sampaikan saran untuk program kebersihan RW.', 'kebersihan-rw', 1, DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL 5 DAY, '%Y-%m-%d'), DATE_FORMAT(UTC_TIMESTAMP() + INTERVAL 25 DAY, '%Y-%m-%d'), UTC_TIMESTAMP() - INTERVAL 5 DAY, UTC_TIMESTAMP() + INTERVAL 25 DAY, '["Jadwal", "Peralatan", "Petugas"]', NOW() - INTERVAL 5 DAY);
 
 -- Seed Voting Questions for i4 (Relasi Ketua, Wakil, Sekretaris, Bendahara)
 INSERT INTO `voting_questions` (`id`, `interaction_id`, `role_key`, `title`, `description`, `options`, `sort_order`, `is_active`, `depends_on_question_id`, `created_at`) VALUES

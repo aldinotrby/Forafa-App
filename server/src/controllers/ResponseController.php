@@ -11,6 +11,7 @@ require_once __DIR__ . '/../models/Response.php';
 require_once __DIR__ . '/../models/Notification.php';
 require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
+require_once __DIR__ . '/../middlewares/InputPolicyMiddleware.php';
 require_once __DIR__ . '/../config/database.php';
 
 class ResponseController {
@@ -23,6 +24,7 @@ class ResponseController {
 
         $interactionId = !empty($_GET['interaction_id']) ? trim($_GET['interaction_id']) : null;
         $status = !empty($_GET['status']) ? trim($_GET['status']) : null;
+        $identityStatus = !empty($_GET['identity_status']) ? trim($_GET['identity_status']) : null;
         $search = !empty($_GET['search']) ? trim($_GET['search']) : (!empty($_GET['q']) ? trim($_GET['q']) : null);
         $skip = max(0, (int)($_GET['skip'] ?? 0));
         $limit = max(1, min(1000, (int)($_GET['limit'] ?? 500)));
@@ -43,7 +45,8 @@ class ResponseController {
             }
 
             $sql = "
-                SELECT r.*, ri.name AS identity_name, COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
+                SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
+                       COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
                 FROM responses r
                 LEFT JOIN response_identities ri ON ri.response_id = r.id
                 WHERE r.interaction_id = :interaction_id
@@ -53,6 +56,10 @@ class ResponseController {
             if ($status !== null) {
                 $sql .= " AND r.status = :status";
                 $params[':status'] = $status;
+            }
+            if ($identityStatus !== null) {
+                $sql .= " AND COALESCE(r.identity_status, 'verified') = :identity_status";
+                $params[':identity_status'] = $identityStatus;
             }
             if ($search !== null) {
                 $sql .= " AND (LOWER(r.message) LIKE :search OR LOWER(ri.name) LIKE :search OR LOWER(r.choice) LIKE :search)";
@@ -98,7 +105,8 @@ class ResponseController {
 
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
         $sql = "
-            SELECT r.*, ri.name AS identity_name, COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
+            SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
+                   COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
             FROM responses r
             LEFT JOIN response_identities ri ON ri.response_id = r.id
             WHERE r.interaction_id IN ($placeholders)
@@ -108,6 +116,10 @@ class ResponseController {
         if ($status !== null) {
             $sql .= " AND r.status = ?";
             $params[] = $status;
+        }
+        if ($identityStatus !== null) {
+            $sql .= " AND COALESCE(r.identity_status, 'verified') = ?";
+            $params[] = $identityStatus;
         }
         if ($search !== null) {
             $sql .= " AND (LOWER(r.message) LIKE ? OR LOWER(ri.name) LIKE ? OR LOWER(r.choice) LIKE ?)";
@@ -160,6 +172,11 @@ class ResponseController {
         }
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        $err = InputPolicyMiddleware::validateResponseUpdatePayload($input, $db);
+        if ($err !== null) {
+            InputPolicyMiddleware::logViolation($db, ($err['status'] === 403 ? 'ai_prohibited' : 'invalid_input'), "/responses/{$id}", $err['field'] ?? null, $err['message']);
+            ApiResponse::error($err['message'], (int)$err['status']);
+        }
         $updated = ResponseModel::update($db, $id, $input);
 
         // Notifikasi balasan: kirim ke akun pengisi bila tanggapan dibalas

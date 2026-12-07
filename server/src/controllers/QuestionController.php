@@ -11,6 +11,7 @@ require_once __DIR__ . '/../models/Interaction.php';
 require_once __DIR__ . '/../models/VotingQuestion.php';
 require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
+require_once __DIR__ . '/../middlewares/InputPolicyMiddleware.php';
 require_once __DIR__ . '/../config/database.php';
 
 class QuestionController {
@@ -59,6 +60,7 @@ class QuestionController {
         }
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage($db, $input, "/interactions/{$interactionId}/questions");
 
         $title = trim($input['title'] ?? '');
         if (empty($title)) {
@@ -108,6 +110,7 @@ class QuestionController {
         }
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage($db, $input, "/interactions/{$interactionId}/questions/{$questionId}");
         $updated = VotingQuestion::update($db, $questionId, $input);
 
         ApiResponse::json($updated, 200);

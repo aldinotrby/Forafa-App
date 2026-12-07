@@ -49,6 +49,11 @@ class Router {
 
         $path = '/' . trim($path, '/');
 
+        // Prohibit any AI / LLM endpoint paths globally on the platform
+        if (preg_match('#^(/api/v1)?/(ai|llm|openai|gemini|autofill)(/|$)#i', $path)) {
+            ApiResponse::error("Integrasi AI tidak disediakan dan dilarang pada platform Forafa-App.", 403);
+        }
+
         foreach ($this->routes as $route) {
             if ($route['method'] !== $requestMethod) {
                 continue;

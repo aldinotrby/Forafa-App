@@ -6,8 +6,9 @@ import { fmtDate } from './ui'
  *
  * - variant="panel": rincian lengkap untuk sidebar workspace/admin —
  *   identitas, status login, cara login, waktu login, aktivitas terakhir,
- *   dan waktu tab dibuka. Sesi hanya berlaku selama halaman ini terbuka;
- *   menutup tab, memuat ulang, atau meninggalkan halaman mengakhiri sesi.
+ *   dan waktu tab dibuka. Sesi hanya berlaku selama tab ini terbuka;
+ *   menutup tab atau meninggalkan halaman mengakhiri sesi, sedangkan
+ *   memuat ulang halaman tidak mengakhiri sesi (sesi dipulihkan saat reload).
  * - variant="pill": ringkas untuk header halaman — titik presence + status.
  */
 
@@ -82,7 +83,7 @@ export function SessionStatus({ variant = 'panel', dark = false }: { variant?: '
       </dl>
 
       <p className={`rounded-lg px-2.5 py-2 text-xs leading-relaxed ${dark ? 'bg-white/10 text-white/70' : 'bg-brand-soft text-brand'}`}>
-        Sesi hanya berlaku selama halaman ini terbuka — menutup tab, memuat ulang, atau meninggalkan halaman akan mengakhiri sesi dan Anda harus login kembali.
+        Sesi hanya berlaku selama tab ini terbuka — menutup tab atau meninggalkan halaman akan mengakhiri sesi dan Anda harus login kembali. Memuat ulang halaman tidak mengakhiri sesi.
       </p>
     </div>
   )

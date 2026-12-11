@@ -46,8 +46,8 @@ class AnalyticsController {
             }
         }
 
-        // 3. All responses count
-        $allResponses = $db->query("SELECT id, interaction_id FROM responses")->fetchAll();
+        // 3. All valid responses count (exclude confirmed rejected duplicates)
+        $allResponses = $db->query("SELECT id, interaction_id FROM responses WHERE COALESCE(identity_status, 'verified') != 'rejected_duplicate'")->fetchAll();
         $totalResponses = count($allResponses);
 
         foreach ($allResponses as $r) {
@@ -57,11 +57,20 @@ class AnalyticsController {
             }
         }
 
+        // Pending manual identity reviews
+        $pendingReviews = 0;
+        try {
+            $stmtRev = $db->query("SELECT COUNT(*) AS total FROM identity_review_cases WHERE status = 'pending'");
+            $pendingReviews = (int)($stmtRev->fetch()['total'] ?? 0);
+        } catch (Throwable $e) {}
+
         // 4. Recent responses (limit 8) with privacy masking for admin
         $stmtRecent = $db->query("
-            SELECT r.*, ri.name AS identity_name, COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
+            SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
+                   COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
             FROM responses r
             LEFT JOIN response_identities ri ON ri.response_id = r.id
+            WHERE COALESCE(r.identity_status, 'verified') != 'rejected_duplicate'
             ORDER BY r.created_at DESC 
             LIMIT 8
         ");
@@ -76,6 +85,7 @@ class AnalyticsController {
             'total_users' => $totalUsers,
             'total_interactions' => $totalInteractions,
             'total_responses' => $totalResponses,
+            'pending_identity_reviews' => $pendingReviews,
             'by_kind' => $byKind,
             'recent_responses' => $recentResponses,
         ], 200);
@@ -117,18 +127,19 @@ class AnalyticsController {
         }
 
         $totalResponses = 0;
+        $pendingReviews = 0;
         $recentResponses = [];
 
         if (!empty($interactionIds)) {
             $placeholders = implode(',', array_fill(0, count($interactionIds), '?'));
             
-            // Total responses count
-            $stmtCount = $db->prepare("SELECT COUNT(*) AS total FROM responses WHERE interaction_id IN ($placeholders)");
+            // Total valid responses count (exclude confirmed rejected duplicates)
+            $stmtCount = $db->prepare("SELECT COUNT(*) AS total FROM responses WHERE interaction_id IN ($placeholders) AND COALESCE(identity_status, 'verified') != 'rejected_duplicate'");
             $stmtCount->execute($interactionIds);
             $totalResponses = (int)($stmtCount->fetch()['total'] ?? 0);
 
             // Group by kind count
-            $stmtAllResp = $db->prepare("SELECT interaction_id FROM responses WHERE interaction_id IN ($placeholders)");
+            $stmtAllResp = $db->prepare("SELECT interaction_id FROM responses WHERE interaction_id IN ($placeholders) AND COALESCE(identity_status, 'verified') != 'rejected_duplicate'");
             $stmtAllResp->execute($interactionIds);
             foreach ($stmtAllResp->fetchAll() as $r) {
                 $kind = $interactionKindMap[$r['interaction_id']] ?? null;
@@ -137,12 +148,21 @@ class AnalyticsController {
                 }
             }
 
+            // Pending manual identity reviews count for user's interactions
+            try {
+                $stmtRev = $db->prepare("SELECT COUNT(*) AS total FROM identity_review_cases WHERE interaction_id IN ($placeholders) AND status = 'pending'");
+                $stmtRev->execute($interactionIds);
+                $pendingReviews = (int)($stmtRev->fetch()['total'] ?? 0);
+            } catch (Throwable $e) {}
+
             // Recent responses for this user's interactions with privacy masking
             $stmtRecent = $db->prepare("
-                SELECT r.*, ri.name AS identity_name, COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
+                SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
+                       COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
                 FROM responses r
                 LEFT JOIN response_identities ri ON ri.response_id = r.id
-                WHERE r.interaction_id IN ($placeholders) 
+                WHERE r.interaction_id IN ($placeholders)
+                  AND COALESCE(r.identity_status, 'verified') != 'rejected_duplicate'
                 ORDER BY r.created_at DESC 
                 LIMIT 8
             ");
@@ -158,6 +178,7 @@ class AnalyticsController {
         ApiResponse::json([
             'total_interactions' => $totalInteractions,
             'total_responses' => $totalResponses,
+            'pending_identity_reviews' => $pendingReviews,
             'by_kind' => $byKind,
             'recent_responses' => $recentResponses,
         ], 200);

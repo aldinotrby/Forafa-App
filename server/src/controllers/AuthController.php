@@ -12,6 +12,7 @@ require_once __DIR__ . '/../models/EmailOtp.php';
 require_once __DIR__ . '/../utils/JWT.php';
 require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
+require_once __DIR__ . '/../middlewares/InputPolicyMiddleware.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../config/config.php';
 
@@ -30,6 +31,7 @@ class AuthController {
      */
     public static function register(): void {
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage(null, $input, '/auth/register');
 
         $username = trim($input['username'] ?? '');
         $email = trim($input['email'] ?? '');
@@ -120,6 +122,7 @@ class AuthController {
      */
     public static function login(): void {
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage(null, $input, '/auth/login');
 
         $identifier = trim($input['id'] ?? '');
         $password = $input['password'] ?? '';

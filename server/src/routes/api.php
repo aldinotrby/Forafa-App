@@ -96,6 +96,15 @@ function registerApiRoutes(Router $router): void {
         $router->post("{$p}/public/{slug}/submit", [PublicController::class, 'submit']);
 
         // --------------------------------------------------------------------------
+        // Manual Identity Review Routes (Twin / Ambiguous Identity Inspection)
+        // --------------------------------------------------------------------------
+        $router->get("{$p}/identity-reviews", [IdentityReviewController::class, 'list']);
+        $router->get("{$p}/interactions/{id}/identity-reviews", [IdentityReviewController::class, 'list']);
+        $router->get("{$p}/identity-reviews/{id}", [IdentityReviewController::class, 'getDetail']);
+        $router->patch("{$p}/identity-reviews/{id}/resolve", [IdentityReviewController::class, 'resolve']);
+        $router->post("{$p}/identity-reviews/{id}/resolve", [IdentityReviewController::class, 'resolve']);
+
+        // --------------------------------------------------------------------------
         // Notifications Routes (Private per User)
         // --------------------------------------------------------------------------
         $router->get("{$p}/notifications", [NotificationController::class, 'list']);
@@ -108,5 +117,32 @@ function registerApiRoutes(Router $router): void {
         // --------------------------------------------------------------------------
         $router->get("{$p}/analytics/overview", [AnalyticsController::class, 'overview']);
         $router->get("{$p}/analytics/user-stats", [AnalyticsController::class, 'userStats']);
+
+        // --------------------------------------------------------------------------
+        // Platform Policy & AI Prohibition Audit Routes
+        // --------------------------------------------------------------------------
+        $router->get("{$p}/policy", function() {
+            $config = require __DIR__ . '/../config/config.php';
+            $db = Database::getConnection();
+            InputPolicyMiddleware::ensureTablesExist($db);
+            $rows = $db->query("SELECT policy_key, policy_value, description FROM platform_policies")->fetchAll(PDO::FETCH_ASSOC);
+            ApiResponse::json([
+                'allow_ai_integration' => false,
+                'server_validation_enforced' => true,
+                'input_limits' => $config['input_validation'] ?? [],
+                'database_policies' => $rows,
+            ], 200);
+        });
+
+        $router->get("{$p}/policy/violations", function() {
+            AuthMiddleware::requireAdmin();
+            $db = Database::getConnection();
+            InputPolicyMiddleware::ensureTablesExist($db);
+            $limit = max(1, min(200, (int)($_GET['limit'] ?? 50)));
+            $stmt = $db->prepare("SELECT * FROM policy_violations ORDER BY created_at DESC LIMIT :limit");
+            $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+            $stmt->execute();
+            ApiResponse::json($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [], 200);
+        });
     }
 }

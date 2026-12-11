@@ -8,6 +8,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/VotingQuestion.php';
+require_once __DIR__ . '/IdentityResolver.php';
 
 class ResponseModel {
     /**
@@ -71,8 +72,9 @@ class ResponseModel {
             } catch (Throwable $e) {}
         }
 
-        // Also ensure voting_questions and voting_answers tables exist
+        // Also ensure voting_questions, voting_answers, and twin-identity resolution tables exist
         VotingQuestion::ensureTablesExist($db);
+        IdentityResolver::ensureTablesExist($db);
     }
 
     /**
@@ -93,6 +95,10 @@ class ResponseModel {
             'iid' => $row['interaction_id'],
             'name' => $displayName,
             'is_anonymous' => $isAnonymous,
+            'identity_status' => $row['identity_status'] ?? 'verified',
+            'identity_provider' => $row['identity_provider'] ?? ($isAnonymous ? 'anonymous_unverified' : 'unverified'),
+            'verification_status' => $row['verification_status'] ?? 'verified',
+            'needs_manual_review' => (($row['identity_status'] ?? 'verified') === 'needs_review'),
             'choice' => $row['choice'] ?? null,
             'message' => $row['message'] ?? null,
             'status' => $row['status'] ?? 'Baru',
@@ -191,7 +197,8 @@ class ResponseModel {
         self::ensureTablesExist($db);
 
         $stmt = $db->prepare("
-            SELECT r.*, ri.name AS identity_name, COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
+            SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
+                   COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
             FROM responses r
             LEFT JOIN response_identities ri ON ri.response_id = r.id
             WHERE r.id = :id
@@ -213,7 +220,8 @@ class ResponseModel {
         self::ensureTablesExist($db);
 
         $stmt = $db->prepare("
-            SELECT r.*, ri.name AS identity_name, COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
+            SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
+                   COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
             FROM responses r
             LEFT JOIN response_identities ri ON ri.response_id = r.id
             WHERE r.interaction_id = :interaction_id 
@@ -273,7 +281,8 @@ class ResponseModel {
 
         $placeholders = implode(',', array_fill(0, count($interactionIds), '?'));
         $sql = "
-            SELECT r.*, ri.name AS identity_name, COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
+            SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
+                   COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
             FROM responses r
             LEFT JOIN response_identities ri ON ri.response_id = r.id
             WHERE r.interaction_id IN ($placeholders)
@@ -319,10 +328,20 @@ class ResponseModel {
             $isAnonymous = 0;
         }
 
+        $identityStatus = $data['identity_status'] ?? 'verified';
+        $identityProvider = $data['identity_provider'] ?? ($isAnonymous ? 'anonymous_unverified' : 'unverified');
+        $uniqueIdentityKey = $data['unique_identity_key'] ?? null;
+        $normalizedName = $isAnonymous ? null : IdentityResolver::normalizeName($name);
+        $ipHash = $data['ip_hash'] ?? null;
+        $deviceFingerprint = $data['device_fingerprint'] ?? null;
+        $extraAttributes = isset($data['extra_attributes']) ? json_encode($data['extra_attributes']) : null;
+        $verificationStatus = $data['verification_status'] ?? 'verified';
+        $duplicateReason = $data['duplicate_reason'] ?? null;
+
         // 1. Simpan data jawaban voting ke tabel `responses`
         $stmtResponse = $db->prepare("
-            INSERT INTO responses (id, interaction_id, name, choice, message, status, reply, shared, is_anonymous, user_id, created_at)
-            VALUES (:id, :interaction_id, :name, :choice, :message, :status, :reply, :shared, :is_anonymous, :user_id, :created_at)
+            INSERT INTO responses (id, interaction_id, name, choice, message, status, reply, shared, is_anonymous, identity_status, user_id, created_at)
+            VALUES (:id, :interaction_id, :name, :choice, :message, :status, :reply, :shared, :is_anonymous, :identity_status, :user_id, :created_at)
         ");
         $stmtResponse->execute([
             ':id' => $responseId,
@@ -334,21 +353,38 @@ class ResponseModel {
             ':reply' => $data['reply'] ?? null,
             ':shared' => $shared,
             ':is_anonymous' => $isAnonymous,
+            ':identity_status' => $identityStatus,
             ':user_id' => $data['user_id'] ?? null,
             ':created_at' => $now,
         ]);
 
         // 2. Simpan data identitas pemilih secara terpisah ke tabel `response_identities`
+        // Catatan: Kolom name/normalized_name TIDAK bersifat unik untuk mendukung identitas orang kembar/nama sama.
         $stmtIdentity = $db->prepare("
-            INSERT INTO response_identities (id, response_id, interaction_id, name, is_anonymous, created_at)
-            VALUES (:id, :response_id, :interaction_id, :name, :is_anonymous, :created_at)
+            INSERT INTO response_identities (
+                id, response_id, interaction_id, unique_identity_key, identity_provider,
+                name, normalized_name, is_anonymous, ip_hash, device_fingerprint,
+                extra_attributes, verification_status, duplicate_reason, created_at
+            ) VALUES (
+                :id, :response_id, :interaction_id, :unique_identity_key, :identity_provider,
+                :name, :normalized_name, :is_anonymous, :ip_hash, :device_fingerprint,
+                :extra_attributes, :verification_status, :duplicate_reason, :created_at
+            )
         ");
         $stmtIdentity->execute([
             ':id' => $identityId,
             ':response_id' => $responseId,
             ':interaction_id' => $data['interaction_id'],
+            ':unique_identity_key' => $uniqueIdentityKey,
+            ':identity_provider' => $identityProvider,
             ':name' => $name,
+            ':normalized_name' => $normalizedName,
             ':is_anonymous' => $isAnonymous,
+            ':ip_hash' => $ipHash,
+            ':device_fingerprint' => $deviceFingerprint,
+            ':extra_attributes' => $extraAttributes,
+            ':verification_status' => $verificationStatus,
+            ':duplicate_reason' => $duplicateReason,
             ':created_at' => $now,
         ]);
 
@@ -357,6 +393,9 @@ class ResponseModel {
             'interaction_id' => $data['interaction_id'],
             'name' => ($isAnonymous ? null : $name),
             'is_anonymous' => $isAnonymous,
+            'identity_status' => $identityStatus,
+            'identity_provider' => $identityProvider,
+            'verification_status' => $verificationStatus,
             'choice' => $data['choice'] ?? null,
             'message' => $data['message'] ?? null,
             'status' => $status,

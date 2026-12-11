@@ -42,11 +42,11 @@ if (!function_exists('loadEnv')) {
             }
         }
     }
-}
 
-// Automatically load .env from server root or fallback to .env.example
-loadEnv(__DIR__ . '/../../.env');
-loadEnv(__DIR__ . '/../../.env.example');
+    // Automatically load .env from server root or fallback to .env.example
+    loadEnv(__DIR__ . '/../../.env');
+    loadEnv(__DIR__ . '/../../.env.example');
+}
 
 // Helper to get environment variable with fallback
 if (!function_exists('env')) {
@@ -123,6 +123,21 @@ return [
     'anti_spam' => [
         'honeypot_enabled' => (bool)env('SPAM_HONEYPOT_ENABLED', true),
         'min_submit_seconds' => (int)env('SPAM_MIN_SUBMIT_SECONDS', 1),
+    ],
+    'ai_policy' => [
+        // Larangan penggunaan AI: Tidak menyediakan integrasi AI untuk pengisian platform
+        'allow_ai_integration' => false,
+        'block_ai_assisted_submissions' => (bool)env('BLOCK_AI_ASSISTED_SUBMISSIONS', true),
+        'reject_ai_payload_fields' => true,
+    ],
+    'input_validation' => [
+        'max_name_length' => (int)env('INPUT_MAX_NAME_LENGTH', 100),
+        'min_name_length' => (int)env('INPUT_MIN_NAME_LENGTH', 2),
+        'max_choice_length' => (int)env('INPUT_MAX_CHOICE_LENGTH', 255),
+        'min_message_length' => (int)env('INPUT_MIN_MESSAGE_LENGTH', 5),
+        'max_message_length' => (int)env('INPUT_MAX_MESSAGE_LENGTH', 2000),
+        'max_title_length' => (int)env('INPUT_MAX_TITLE_LENGTH', 255),
+        'max_description_length' => (int)env('INPUT_MAX_DESCRIPTION_LENGTH', 5000),
     ],
     'cors' => [
         'origins' => array_filter(array_map('trim', explode(',', env('CORS_ALLOWED_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000')))),

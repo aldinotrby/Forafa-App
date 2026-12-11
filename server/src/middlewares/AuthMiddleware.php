@@ -75,6 +75,34 @@ class AuthMiddleware {
     }
 
     /**
+     * Optionally resolve authenticated user without failing if unauthenticated
+     */
+    public static function getOptionalUser(): ?array {
+        $token = self::getBearerToken();
+        if (!$token) {
+            return null;
+        }
+
+        $config = require __DIR__ . '/../config/config.php';
+        $payload = JWT::decode($token, $config['jwt']['secret']);
+        if (!$payload || empty($payload['sub'])) {
+            return null;
+        }
+
+        $db = Database::getConnection();
+        $idleMinutes = (int)($config['session']['idle_minutes'] ?? 120);
+        $session = Session::validate($db, $token, $idleMinutes);
+        if (!$session) {
+            return null;
+        }
+
+        $stmt = $db->prepare("SELECT id, username, email, role, created_at FROM users WHERE id = :id");
+        $stmt->execute([':id' => $payload['sub']]);
+        $user = $stmt->fetch();
+        return $user ?: null;
+    }
+
+    /**
      * Require user to have Administrator role
      */
     public static function requireAdmin(?array $user = null): array {

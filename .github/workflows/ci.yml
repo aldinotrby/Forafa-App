@@ -216,6 +216,7 @@ jobs:
           echo "📝 Testing Public Submission /api/v1/public/taman-rw05/submit (Google-verified voter)..."
           SUBMIT_RES=$(curl -s -f -X POST http://127.0.0.1:8000/api/v1/public/taman-rw05/submit \
             -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $TOKEN" \
             -d '{"name":"QA CI Bot","choice":"Taman Mekar Asri","verification":{"type":"google","identifier":"google:ci-test-sub"}}')
           echo "Submit response: $SUBMIT_RES"
           echo "$SUBMIT_RES" | grep '"message":"Tanggapan berhasil dikirim."'
@@ -229,6 +230,11 @@ jobs:
             exit 1
           fi
           echo "✅ Duplicate Google vote correctly rejected (HTTP 409)."
+
+          echo "📋 Testing /api/v1/responses/mine (riwayat pengisi milik akun login)..."
+          MINE_RES=$(curl -s -f -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/responses/mine)
+          echo "Mine response: $MINE_RES"
+          echo "$MINE_RES" | grep '"choice":"Taman Mekar Asri"'
 
           echo "📋 Testing Protected /api/v1/interactions..."
           INTER_RES=$(curl -s -f -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/interactions)
@@ -249,3 +255,4 @@ jobs:
           echo "| Auth Contract (/login & /me) | JWT Bearer | ✅ Berhasil |" >> $GITHUB_STEP_SUMMARY
           echo "| Public Portal & Submission | REST API Contract | ✅ Berhasil |" >> $GITHUB_STEP_SUMMARY
           echo "| Google Verification (1 akun = 1 suara) | verified submit → duplicate 409 | ✅ Berhasil |" >> $GITHUB_STEP_SUMMARY
+          echo "| Riwayat Pengisi (/responses/mine) | riwayat milik akun login | ✅ Berhasil |" >> $GITHUB_STEP_SUMMARY

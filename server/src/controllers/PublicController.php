@@ -118,7 +118,7 @@ class PublicController {
         }
 
         // 3. Resolusi Identitas Platform (Tidak menggunakan nama sebagai identitas unik)
-        // Mendukung Google OAuth, WhatsApp OTP, Akun Platform, maupun fallback sinyal non-unik
+        // Mendukung Google OAuth, Akun Platform, maupun fallback sinyal non-unik
         $authUser = AuthMiddleware::getOptionalUser();
         $resolvedIdentity = IdentityResolver::resolvePlatformIdentity(
             $db,
@@ -309,7 +309,21 @@ class PublicController {
             'shared' => 0,
             'is_anonymous' => $isAnonymous,
             'user_id' => $sessionUser['id'] ?? null,
+            'identity_status' => $twinEvaluation['identity_status'] ?? 'verified',
+            'identity_provider' => $resolvedIdentity['provider'] ?? ($isAnonymous ? 'anonymous_unverified' : 'unverified'),
+            'unique_identity_key' => $resolvedIdentity['unique_identity_key'] ?? null,
+            'ip_hash' => $resolvedIdentity['ip_hash'] ?? null,
+            'device_fingerprint' => $resolvedIdentity['device_fingerprint'] ?? null,
+            'extra_attributes' => $twinEvaluation['extra_attributes'] ?? null,
+            'verification_status' => $twinEvaluation['verification_status'] ?? 'verified',
+            'duplicate_reason' => $twinEvaluation['duplicate_reason'] ?? null,
         ]);
+
+        // Kasus identitas ambigu (mis. nama sama tanpa verifikasi unik)
+        // dicatat untuk pemeriksaan manual oleh pembuat link / Administrator.
+        if (!empty($twinEvaluation['needs_manual_review'])) {
+            IdentityResolver::createReviewCase($db, $interaction['id'], $response['id'], $twinEvaluation);
+        }
 
         // Kunci partisipasi (anti pengisian berulang) sebelum menyimpan jawaban.
         // Unique key di interaction_participants mencegah race condition / double-submit.

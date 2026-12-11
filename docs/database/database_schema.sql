@@ -16,12 +16,15 @@
 -- Table Cleanup
 -- ------------------------------------------------------------------------------
 SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS `policy_violations`;
+DROP TABLE IF EXISTS `platform_policies`;
+DROP TABLE IF EXISTS `identity_review_cases`;
+DROP TABLE IF EXISTS `email_otps`;
 DROP TABLE IF EXISTS `recommendation_results`;
 DROP TABLE IF EXISTS `recommendation_rules`;
 DROP TABLE IF EXISTS `notifications`;
 DROP TABLE IF EXISTS `rate_limits`;
 DROP TABLE IF EXISTS `interaction_participants`;
-DROP TABLE IF EXISTS `email_otps`;
 DROP TABLE IF EXISTS `voting_answers`;
 DROP TABLE IF EXISTS `voting_questions`;
 DROP TABLE IF EXISTS `response_identities`;
@@ -136,12 +139,14 @@ CREATE TABLE `responses` (
   `reply` TEXT NULL,
   `shared` TINYINT(1) NOT NULL DEFAULT 0,
   `is_anonymous` TINYINT(1) NOT NULL DEFAULT 0,
+  `identity_status` VARCHAR(30) NOT NULL DEFAULT 'verified',
   `user_id` VARCHAR(50) NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_responses_interaction_id` (`interaction_id`),
   KEY `idx_responses_is_anonymous` (`is_anonymous`),
   KEY `idx_responses_user_id` (`user_id`),
+  KEY `idx_responses_identity_status` (`identity_status`),
   CONSTRAINT `fk_responses_interaction` FOREIGN KEY (`interaction_id`) REFERENCES `interactions` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_responses_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -195,6 +200,7 @@ CREATE TABLE `voting_answers` (
   CONSTRAINT `fk_voting_answers_response` FOREIGN KEY (`response_id`) REFERENCES `responses` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_voting_answers_question` FOREIGN KEY (`question_id`) REFERENCES `voting_questions` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 
 -- ------------------------------------------------------------------------------
 -- 8. Table: email_otps (Kode verifikasi pendaftaran 5 digit via email)
@@ -301,6 +307,60 @@ CREATE TABLE `notifications` (
   CONSTRAINT `fk_notifications_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_notifications_response` FOREIGN KEY (`response_id`) REFERENCES `responses` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_notifications_interaction` FOREIGN KEY (`interaction_id`) REFERENCES `interactions` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------------------------
+-- 14. Table: identity_review_cases (Pemeriksaan Manual Identitas Kembar / Data Sama)
+-- ------------------------------------------------------------------------------
+CREATE TABLE `identity_review_cases` (
+  `id` VARCHAR(50) NOT NULL,
+  `interaction_id` VARCHAR(50) NOT NULL,
+  `response_id` VARCHAR(50) NOT NULL,
+  `matched_response_id` VARCHAR(50) NULL,
+  `match_type` VARCHAR(50) NOT NULL,
+  `confidence_score` INT NOT NULL DEFAULT 50,
+  `shared_attributes` JSON NULL,
+  `status` VARCHAR(30) NOT NULL DEFAULT 'pending',
+  `reviewer_id` VARCHAR(50) NULL,
+  `review_note` TEXT NULL,
+  `reviewed_at` DATETIME NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_irc_interaction` (`interaction_id`),
+  KEY `idx_irc_response` (`response_id`),
+  KEY `idx_irc_status` (`status`),
+  CONSTRAINT `fk_irc_interaction` FOREIGN KEY (`interaction_id`) REFERENCES `interactions` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_irc_response` FOREIGN KEY (`response_id`) REFERENCES `responses` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_irc_matched_response` FOREIGN KEY (`matched_response_id`) REFERENCES `responses` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_irc_reviewer` FOREIGN KEY (`reviewer_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------------------------
+-- 15. Table: platform_policies (Kebijakan Platform & Larangan AI di Database)
+-- ------------------------------------------------------------------------------
+CREATE TABLE `platform_policies` (
+  `policy_key` VARCHAR(80) NOT NULL,
+  `policy_value` VARCHAR(255) NOT NULL,
+  `description` TEXT NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`policy_key`),
+  CONSTRAINT `chk_no_ai_integration` CHECK (`policy_key` != 'allow_ai_integration' OR `policy_value` = '0')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------------------------
+-- 16. Table: policy_violations (Log Penolakan Penggunaan AI & Input Tidak Valid)
+-- ------------------------------------------------------------------------------
+CREATE TABLE `policy_violations` (
+  `id` VARCHAR(50) NOT NULL,
+  `violation_type` VARCHAR(50) NOT NULL,
+  `endpoint` VARCHAR(150) NOT NULL,
+  `field_name` VARCHAR(80) NULL,
+  `reason` TEXT NOT NULL,
+  `ip_hash` VARCHAR(64) NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_pv_type` (`violation_type`),
+  KEY `idx_pv_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------

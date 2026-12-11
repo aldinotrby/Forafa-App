@@ -340,8 +340,8 @@ class ResponseModel {
 
         // 1. Simpan data jawaban voting ke tabel `responses`
         $stmtResponse = $db->prepare("
-            INSERT INTO responses (id, interaction_id, name, choice, message, status, reply, shared, is_anonymous, user_id, created_at)
-            VALUES (:id, :interaction_id, :name, :choice, :message, :status, :reply, :shared, :is_anonymous, :user_id, :created_at)
+            INSERT INTO responses (id, interaction_id, name, choice, message, status, reply, shared, is_anonymous, identity_status, user_id, created_at)
+            VALUES (:id, :interaction_id, :name, :choice, :message, :status, :reply, :shared, :is_anonymous, :identity_status, :user_id, :created_at)
         ");
         $stmtResponse->execute([
             ':id' => $responseId,
@@ -353,6 +353,7 @@ class ResponseModel {
             ':reply' => $data['reply'] ?? null,
             ':shared' => $shared,
             ':is_anonymous' => $isAnonymous,
+            ':identity_status' => $identityStatus,
             ':user_id' => $data['user_id'] ?? null,
             ':created_at' => $now,
         ]);

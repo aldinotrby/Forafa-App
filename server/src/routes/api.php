@@ -90,12 +90,10 @@ function registerApiRoutes(Router $router): void {
         $router->delete("{$p}/responses/{id}", [ResponseController::class, 'delete']);
 
         // --------------------------------------------------------------------------
-        // Public Portal & Anti-Spam OTP Routes (No Auth)
+        // Public Portal Routes (No Auth)
         // --------------------------------------------------------------------------
         $router->get("{$p}/public/{slug}", [PublicController::class, 'getDetail']);
         $router->post("{$p}/public/{slug}/submit", [PublicController::class, 'submit']);
-        $router->post("{$p}/public/{slug}/otp/send", [OtpController::class, 'send']);
-        $router->post("{$p}/public/{slug}/otp/verify", [OtpController::class, 'verify']);
 
         // --------------------------------------------------------------------------
         // Manual Identity Review Routes (Twin / Ambiguous Identity Inspection)

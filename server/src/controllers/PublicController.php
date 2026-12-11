@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Public Visitor Portal Controller (No Authentication Required)
  * Supports anonymous voting, real-name choice submission,
@@ -22,12 +23,14 @@ require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../config/config.php';
 
-class PublicController {
+class PublicController
+{
     /**
      * GET /public/{slug}
      * Returns interaction details along with active voting questions if present
      */
-    public static function getDetail(string $slug): void {
+    public static function getDetail(string $slug): void
+    {
         $db = Database::getConnection();
         $row = Interaction::findBySlug($db, $slug);
 
@@ -52,7 +55,8 @@ class PublicController {
      * Handles vote or feedback submission with option for Anonymous or Real Name,
      * multi-question branching, and conflict validation.
      */
-    public static function submit(string $slug): void {
+    public static function submit(string $slug): void
+    {
         $db = Database::getConnection();
         $interaction = Interaction::findBySlug($db, $slug);
 
@@ -239,7 +243,7 @@ class PublicController {
                         }
                         ApiResponse::error(
                             "Tidak ada aturan rekomendasi yang cocok untuk pertanyaan " . implode(', ', $missingTitles) .
-                            ". Silakan gunakan mode pemilihan manual.",
+                                ". Silakan gunakan mode pemilihan manual.",
                             422
                         );
                     }
@@ -283,7 +287,6 @@ class PublicController {
                     }
                 }
                 $choice = implode(', ', $summaryParts);
-
             } else {
                 // Single-question legacy vote
                 if (empty($choice)) {
@@ -297,7 +300,6 @@ class PublicController {
                     ApiResponse::error("Pilihan tidak valid untuk voting ini.", 400);
                 }
             }
-
         } elseif ($kind === 'feedback') {
             if (empty($message)) {
                 ApiResponse::error("Pesan aspirasi / masukan wajib diisi.", 422);
@@ -338,7 +340,11 @@ class PublicController {
 
         // Kunci partisipasi (anti pengisian berulang) sebelum menyimpan jawaban.
         // Unique key di interaction_participants mencegah race condition / double-submit.
-        if ($kind === 'vote' && $verifiedGoogleKey !== null) {
+        // FIX: kunci user sebelumnya hanya ditulis bila ada Google key, sehingga
+        // vote kedua dari akun login yang sama lolos dari hasVoted lalu menabrak
+        // UNIQUE KEY uk_ri_platform_identity di response_identities (HTTP 500).
+        // Sekarang kunci user selalu ditulis untuk vote, apa pun metode verifikasinya.
+        if ($kind === 'vote') {
             if ($verifiedGoogleKey !== null) {
                 $lockedGoogle = Participant::recordVote($db, $interaction['id'], Participant::TYPE_GOOGLE, $verifiedGoogleKey, $response['id']);
                 if (!$lockedGoogle) {
@@ -348,7 +354,11 @@ class PublicController {
             }
 
             if ($sessionUser) {
-                Participant::recordVote($db, $interaction['id'], Participant::TYPE_USER, (string)$sessionUser['id'], $response['id']);
+                $lockedUser = Participant::recordVote($db, $interaction['id'], Participant::TYPE_USER, (string)$sessionUser['id'], $response['id']);
+                if (!$lockedUser) {
+                    ResponseModel::delete($db, $response['id']);
+                    ApiResponse::error("Akun ini sudah pernah mengisi voting ini. Setiap akun hanya dapat mengisi satu kali.", 409);
+                }
             }
         }
 
@@ -386,7 +396,8 @@ class PublicController {
      * Mengembalikan data user bila session valid, null bila tidak ada/gagal
      * (tidak menghentikan request — submit publik tetap anonim).
      */
-    private static function resolveSessionUser(PDO $db): ?array {
+    private static function resolveSessionUser(PDO $db): ?array
+    {
         $token = AuthMiddleware::getBearerToken();
         if (!$token) {
             return null;

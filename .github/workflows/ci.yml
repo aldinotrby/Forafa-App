@@ -81,13 +81,21 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: pdo, pdo_mysql, mbstring, json, curl
+          extensions: pdo, pdo_mysql, pdo_sqlite, mbstring, json, curl
           coverage: none
 
       - name: Validate PHP Syntax (PHP Lint)
         run: |
           echo "🔍 Linting semua file PHP backend..."
           find server -type f -name "*.php" -exec php -l {} \;
+
+      - name: Run Backend Unit Tests
+        run: |
+          echo "🧪 Menjalankan test backend (PHP native + SQLite in-memory)..."
+          for f in server/tests/test_*.php; do
+            echo "=== $f ==="
+            php -d zend.assertions=1 "$f"
+          done
 
       - name: Run Database Setup & Migration
         env:

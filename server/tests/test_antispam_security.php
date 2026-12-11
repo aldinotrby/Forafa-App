@@ -10,6 +10,8 @@
 
 declare(strict_types=1);
 
+putenv('FORAFA_TEST_GOOGLE_MOCK=1');
+
 require_once __DIR__ . '/../src/models/GoogleAuth.php';
 require_once __DIR__ . '/../src/models/Participant.php';
 require_once __DIR__ . '/../src/models/Response.php';
@@ -87,12 +89,14 @@ $validGoogleToken = makeMockGoogleJwt([
     'email' => 'andi@gmail.com',
     'name' => 'Andi Wijaya',
     'exp' => time() + 3600,
+    'test' => true,
 ]);
 $expiredGoogleToken = makeMockGoogleJwt([
     'iss' => 'https://accounts.google.com',
     'sub' => 'google_uid_1001',
     'email' => 'andi@gmail.com',
     'exp' => time() - 10,
+    'test' => true,
 ]);
 
 $decoded = GoogleAuth::verifyIdToken($validGoogleToken);

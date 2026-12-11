@@ -11,6 +11,8 @@
 
 declare(strict_types=1);
 
+putenv('FORAFA_TEST_GOOGLE_MOCK=1');
+
 require_once __DIR__ . '/../src/models/User.php';
 require_once __DIR__ . '/../src/models/Interaction.php';
 require_once __DIR__ . '/../src/models/Response.php';
@@ -89,6 +91,7 @@ function mockJwt(string $sub, string $email, string $name): string {
             'email' => $email,
             'name' => $name,
             'exp' => time() + 3600,
+            'test' => true,
         ]))
         . '.' . $b64('sig');
 }

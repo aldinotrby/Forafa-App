@@ -82,21 +82,12 @@ class PublicController {
         InputPolicyMiddleware::enforcePublicSubmission($db, $input, $kind, "/public/{$slug}/submit");
 
         // 2. Rate Limiting per IP + Slug
+        // FIX: blok ini sebelumnya duplikat di bawah (inspect() dan
+        // enforce() dipanggil 2x dengan key berbeda), sehingga limit
+        // 5/menit terhitung 2x lebih cepat. Sekarang sekali saja.
         $config = require __DIR__ . '/../config/config.php';
         $submitMax = (int)($config['rate_limit']['submit_max_requests'] ?? 5);
         RateLimitMiddleware::enforce("submit_vote:{$slug}", $submitMax, 60);
-
-        // ------------------------------------------------------------------
-        // ANTI-SPAM: deteksi honeypot, submit terlalu cepat, dan UA scanner
-        // ------------------------------------------------------------------
-        SpamProtectionMiddleware::inspect($input);
-
-        // ------------------------------------------------------------------
-        // RATE LIMITING: batasi frekuensi submit per IP
-        // ------------------------------------------------------------------
-        $config = require __DIR__ . '/../config/config.php';
-        $maxSubmit = (int)($config['rate_limit']['submit_max_requests'] ?? 5);
-        RateLimitMiddleware::enforce('submit_public', $maxSubmit, 60);
 
         $name = isset($input['name']) ? trim((string)$input['name']) : null;
         $choice = isset($input['choice']) ? trim((string)$input['choice']) : null;
@@ -118,7 +109,7 @@ class PublicController {
         }
 
         // 3. Resolusi Identitas Platform (Tidak menggunakan nama sebagai identitas unik)
-        // Mendukung Google OAuth, WhatsApp OTP, Akun Platform, maupun fallback sinyal non-unik
+        // Mendukung Google OAuth, Akun Platform, maupun fallback sinyal non-unik
         $authUser = AuthMiddleware::getOptionalUser();
         $resolvedIdentity = IdentityResolver::resolvePlatformIdentity(
             $db,
@@ -155,28 +146,48 @@ class PublicController {
         // - Verifikasi Google wajib: 1 akun Google = 1 suara per interaksi
         // - Satu akun (login session, termasuk Google) hanya boleh 1x vote
         //
-        // Kontrak input (frontend): verifikasi dikirim sebagai objek
-        //   verification: { type: 'google',
-        //                 identifier: 'google:<sub>' }
-        // Field top-level lama (verifiedVia / voterKey) tetap diterima
-        // sebagai fallback. Google tidak memakai token: key google:<sub>
-        // sudah divalidasi di client lewat Google Identity Services.
+        // FIX: sebelumnya kunci 'google:<sub>' dari client
+        // (verification.identifier / voterKey) dipercaya begitu saja
+        // tanpa verifikasi token di server, jadi siapa pun bisa
+        // membuat kunci palsu dan vote berkali-kali. Sekarang kunci
+        // Google hanya berasal dari identitas yang SUDAH diverifikasi
+        // server: (a) google_token/id_token yang diverifikasi lewat
+        // GoogleAuth::verifyIdToken() di IdentityResolver, atau
+        // (b) id_token yang dikirim di verification.id_token /
+        // credential, atau (c) akun yang sudah login (Bearer JWT
+        // backend, mis. hasil POST /auth/google). voterKey mentah
+        // dari client TIDAK lagi diterima.
         //
         // Metode OTP WhatsApp sudah dihapus — endpoint
         // /public/{slug}/otp/* beserta model OTP tidak ada lagi.
         // ------------------------------------------------------------------
         $verification = is_array($input['verification'] ?? null) ? $input['verification'] : [];
-        $verifyType = strtolower(trim((string)($verification['type'] ?? $input['verifiedVia'] ?? $input['verified_via'] ?? '')));
-        $verifyIdentifier = trim((string)($verification['identifier'] ?? $input['voterKey'] ?? $input['voter_key'] ?? ''));
+        $verifiedGoogleKey = null;
+
+        $googleIdToken = trim((string)(
+            $verification['id_token'] ?? $verification['credential'] ?? $verification['token'] ??
+            $input['google_token'] ?? $input['google_id_token'] ?? $input['id_token'] ?? ''
+        ));
+        if ($googleIdToken !== '') {
+            $googlePayload = GoogleAuth::verifyIdToken($googleIdToken);
+            if (!$googlePayload) {
+                ApiResponse::error("Token Google OAuth tidak valid atau telah kedaluwarsa.", 401);
+            }
+            $verifiedGoogleKey = 'google:' . $googlePayload['google_id'];
+        } elseif (($resolvedIdentity['provider'] ?? '') === Participant::TYPE_GOOGLE
+            && !empty($resolvedIdentity['raw_identifier'])
+        ) {
+            // Sudah diverifikasi di IdentityResolver::resolvePlatformIdentity()
+            $verifiedGoogleKey = 'google:' . $resolvedIdentity['raw_identifier'];
+        }
 
         if ($kind === 'vote') {
-            $verifiedGoogleKey = $verifyIdentifier !== '' ? $verifyIdentifier : trim((string)($input['voterKey'] ?? ''));
-            if ($verifyType !== 'google' || $verifiedGoogleKey === '' || !str_starts_with($verifiedGoogleKey, 'google:')) {
+            if ($verifiedGoogleKey === null && !$sessionUser) {
                 ApiResponse::error("Verifikasi Google wajib untuk voting. Login dengan Google terlebih dahulu.", 422);
             }
 
             // 1 akun Google = 1 vote per interaksi
-            if (Participant::hasVoted($db, $interaction['id'], Participant::TYPE_GOOGLE, $verifiedGoogleKey)) {
+            if ($verifiedGoogleKey !== null && Participant::hasVoted($db, $interaction['id'], Participant::TYPE_GOOGLE, $verifiedGoogleKey)) {
                 ApiResponse::error("Akun Google ini sudah pernah digunakan untuk mengisi voting ini. Setiap akun hanya dapat mengisi satu kali.", 409);
             }
 
@@ -309,7 +320,21 @@ class PublicController {
             'shared' => 0,
             'is_anonymous' => $isAnonymous,
             'user_id' => $sessionUser['id'] ?? null,
+            'identity_status' => $twinEvaluation['identity_status'] ?? 'verified',
+            'identity_provider' => $resolvedIdentity['provider'] ?? ($isAnonymous ? 'anonymous_unverified' : 'unverified'),
+            'unique_identity_key' => $resolvedIdentity['unique_identity_key'] ?? null,
+            'ip_hash' => $resolvedIdentity['ip_hash'] ?? null,
+            'device_fingerprint' => $resolvedIdentity['device_fingerprint'] ?? null,
+            'extra_attributes' => $twinEvaluation['extra_attributes'] ?? null,
+            'verification_status' => $twinEvaluation['verification_status'] ?? 'verified',
+            'duplicate_reason' => $twinEvaluation['duplicate_reason'] ?? null,
         ]);
+
+        // Kasus identitas ambigu (mis. nama sama tanpa verifikasi unik)
+        // dicatat untuk pemeriksaan manual oleh pembuat link / Administrator.
+        if (!empty($twinEvaluation['needs_manual_review'])) {
+            IdentityResolver::createReviewCase($db, $interaction['id'], $response['id'], $twinEvaluation);
+        }
 
         // Kunci partisipasi (anti pengisian berulang) sebelum menyimpan jawaban.
         // Unique key di interaction_participants mencegah race condition / double-submit.

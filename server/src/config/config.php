@@ -43,9 +43,14 @@ if (!function_exists('loadEnv')) {
         }
     }
 
-    // Automatically load .env from server root or fallback to .env.example
+    // FIX: sebelumnya .env.example ikut dimuat sebagai fallback,
+    // sehingga nilai placeholder (mis. MAIL_APP_PASSWORD=
+    // 'your_gmail_app_password_16_chars' dan GOOGLE_CLIENT_ID dummy)
+    // dianggap sudah terkonfigurasi. Akibatnya register menuntut
+    // verifikasi OTP padahal SMTP tidak akan pernah berhasil, dan
+    // JWT secret default ikut terpakai. Sekarang hanya .env yang
+    // dimuat; nilai yang hilang memakai default aman di env() di bawah.
     loadEnv(__DIR__ . '/../../.env');
-    loadEnv(__DIR__ . '/../../.env.example');
 }
 
 // Helper to get environment variable with fallback
@@ -92,6 +97,28 @@ return [
     'google_oauth' => [
         'client_id' => env('GOOGLE_CLIENT_ID', 'forafa-google-client-id.apps.googleusercontent.com'),
         'client_secret' => env('GOOGLE_CLIENT_SECRET', ''),
+    ],
+    'mail' => [
+        // Pengirim kode OTP verifikasi pendaftaran (Gmail SMTP).
+        // Gmail hanya menerima App Password 16 karakter, bukan password
+        // akun biasa — lihat docs/email-otp-setup.md.
+        'from_address' => env('MAIL_FROM_ADDRESS', 'forafagroup@gmail.com'),
+        'from_name' => env('MAIL_FROM_NAME', 'Forafa-App'),
+        'host' => env('MAIL_HOST', 'smtp.gmail.com'),
+        'port' => (int) env('MAIL_PORT', 465),
+        'encryption' => env('MAIL_ENCRYPTION', 'ssl'), // ssl | tls | none (none hanya untuk pengujian lokal)
+        'username' => env('MAIL_USERNAME', ''),
+        'password' => env('MAIL_APP_PASSWORD', ''),
+        'timeout_seconds' => (int) env('MAIL_TIMEOUT_SECONDS', 15),
+    ],
+    'email_otp' => [
+        // Kode verifikasi pendaftaran: 5 digit, berlaku 10 menit.
+        'expire_minutes' => (int) env('EMAIL_OTP_EXPIRE_MINUTES', 10),
+        'max_attempts' => (int) env('EMAIL_OTP_MAX_ATTEMPTS', 3),
+        'resend_cooldown_seconds' => (int) env('EMAIL_OTP_RESEND_COOLDOWN_SECONDS', 60),
+        // Token sekali pakai yang diterbitkan setelah kode benar,
+        // dipakai untuk menyelesaikan POST /auth/register.
+        'token_expire_minutes' => (int) env('EMAIL_OTP_TOKEN_EXPIRE_MINUTES', 15),
     ],
     'rate_limit' => [
         'enabled' => (bool)env('RATE_LIMIT_ENABLED', true),

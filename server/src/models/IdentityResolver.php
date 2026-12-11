@@ -3,7 +3,7 @@
  * Identity Resolver Model
  * Mengatasi identitas orang kembar / nama yang sama:
  * 1. TIDAK menggunakan nama sebagai identitas unik.
- * 2. Menentukan identitas unik sesuai aturan platform (Google OAuth -> WhatsApp OTP -> User ID -> Unverified signals).
+ * 2. Menentukan identitas unik sesuai aturan platform (Google OAuth -> User ID -> Unverified signals).
  * 3. Menangani data yang sama (membedakan kembar dengan akun berbeda, dan mendeteksi ambiguitas tanpa akun terverifikasi).
  * 4. Menandai kasus yang tidak dapat dipastikan otomatis untuk pemeriksaan manual.
  */
@@ -11,7 +11,6 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/GoogleAuth.php';
-require_once __DIR__ . '/OTP.php';
 require_once __DIR__ . '/Participant.php';
 require_once __DIR__ . '/../middlewares/RateLimitMiddleware.php';
 
@@ -153,9 +152,8 @@ class IdentityResolver {
      * Resolve canonical platform identity according to Forafa platform rules.
      * Priority:
      * 1. Verified Google OAuth Token
-     * 2. Verified WhatsApp OTP Token
-     * 3. Authenticated Platform User ID
-     * 4. Unverified / Anonymous Client Signals (never uses display name as unique ID)
+     * 2. Authenticated Platform User ID
+     * 3. Unverified / Anonymous Client Signals (never uses display name as unique ID)
      */
     public static function resolvePlatformIdentity(
         PDO $db,
@@ -169,8 +167,6 @@ class IdentityResolver {
         $interactionId = $interaction['id'];
 
         $googleToken = trim((string)($input['google_token'] ?? $input['google_id_token'] ?? $input['id_token'] ?? ''));
-        $phone = trim((string)($input['phone'] ?? $input['phone_number'] ?? ''));
-        $waToken = trim((string)($input['verification_token'] ?? $input['otp_token'] ?? ''));
 
         // 1. Google OAuth Identity Rule
         if ($googleToken !== '') {
@@ -202,42 +198,7 @@ class IdentityResolver {
             ];
         }
 
-        // 2. WhatsApp OTP Identity Rule
-        if ($phone !== '' || $waToken !== '') {
-            if ($phone === '' || $waToken === '') {
-                return [
-                    'error' => "Nomor WhatsApp dan token verifikasi OTP wajib disertakan bersamaan.",
-                    'status_code' => 422,
-                ];
-            }
-
-            $cleanPhone = OTP::normalizePhoneNumber($phone);
-            if (!OTP::validateToken($db, $cleanPhone, $waToken, $interactionId)) {
-                return [
-                    'error' => "Token verifikasi WhatsApp OTP tidak valid atau sudah kedaluwarsa.",
-                    'status_code' => 401,
-                ];
-            }
-
-            if (Participant::hasVoted($db, $interactionId, Participant::TYPE_WHATSAPP, $cleanPhone)) {
-                return [
-                    'error' => "Nomor WhatsApp ini sudah pernah digunakan untuk mengisi voting ini. Setiap nomor hanya dapat mengisi satu kali.",
-                    'status_code' => 409,
-                ];
-            }
-
-            return [
-                'error' => null,
-                'is_verified_unique' => true,
-                'provider' => Participant::TYPE_WHATSAPP,
-                'raw_identifier' => $cleanPhone,
-                'unique_identity_key' => 'whatsapp:' . Participant::hashIdentifier($cleanPhone),
-                'ip_hash' => $signals['ip_hash'],
-                'device_fingerprint' => $signals['device_fingerprint'],
-            ];
-        }
-
-        // 3. Authenticated Platform User Rule
+        // 2. Authenticated Platform User Rule
         if ($authUser && !empty($authUser['id'])) {
             $userId = (string)$authUser['id'];
             if (Participant::hasVoted($db, $interactionId, Participant::TYPE_USER, $userId)) {
@@ -258,7 +219,7 @@ class IdentityResolver {
             ];
         }
 
-        // 4. Fallback Unverified / Anonymous Client (NEVER uses name as unique key)
+        // 3. Fallback Unverified / Anonymous Client (NEVER uses name as unique key)
         $provider = $isAnonymous ? 'anonymous_unverified' : 'unverified';
         return [
             'error' => null,
@@ -273,7 +234,7 @@ class IdentityResolver {
 
     /**
      * Handle identical / twin data & determine if manual review is needed.
-     * - If platform identity IS verified unique (e.g. different Google / WhatsApp / User ID),
+     * - If platform identity IS verified unique (e.g. different Google / User ID),
      *   identical names are allowed automatically as verified distinct individuals!
      * - If platform identity is NOT verified unique, identical names or matching device+IP/attributes
      *   are flagged for manual inspection (`needs_manual_review`) instead of blindly blocking twins.

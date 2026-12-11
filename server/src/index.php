@@ -32,6 +32,7 @@ require_once __DIR__ . '/controllers/PublicController.php';
 require_once __DIR__ . '/controllers/NotificationController.php';
 require_once __DIR__ . '/controllers/RecommendationController.php';
 require_once __DIR__ . '/controllers/AnalyticsController.php';
+require_once __DIR__ . '/controllers/IdentityReviewController.php';
 require_once __DIR__ . '/routes/api.php';
 
 // 1. Handle CORS (including preflight OPTIONS)

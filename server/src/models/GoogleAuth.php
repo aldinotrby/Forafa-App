@@ -10,8 +10,15 @@ require_once __DIR__ . '/../config/config.php';
 
 class GoogleAuth {
     /**
-     * Verify a Google ID Token (JWT)
-     * Supports both online verification via Google Tokeninfo API and robust JWT payload verification.
+     * Verify a Google ID Token (JWT) via Google's tokeninfo endpoint.
+     *
+     * FIX: versi sebelumnya hanya men-decode payload base64 tanpa
+     * memverifikasi signature sama sekali, dan menerima token dengan
+     * klaim 'mock'/'test'. Token palsu bisa login sebagai email siapa
+     * pun. Sekarang token diverifikasi server-side oleh Google:
+     * signature, iss, aud (= GOOGLE_CLIENT_ID di .env), dan exp
+     * dicek oleh tokeninfo. Gagal / tidak ada jaringan = null
+     * (fail closed, bukan login).
      */
     public static function verifyIdToken(string $idToken): ?array {
         $idToken = trim($idToken);
@@ -24,54 +31,68 @@ class GoogleAuth {
             return null;
         }
 
-        [$headerB64, $payloadB64, $sigB64] = $parts;
-        $payloadJson = self::base64UrlDecode($payloadB64);
-        if (!$payloadJson) {
+        $url = 'https://oauth2.googleapis.com/tokeninfo?id_token=' . urlencode($idToken);
+        $ctx = stream_context_create([
+            'http' => [
+                'method' => 'GET',
+                'timeout' => 5,
+                'ignore_errors' => true,
+            ],
+            'ssl' => [
+                'verify_peer' => true,
+                'verify_peer_name' => true,
+            ],
+        ]);
+        $body = @file_get_contents($url, false, $ctx);
+        if ($body === false) {
             return null;
         }
 
-        $payload = json_decode($payloadJson, true);
-        if (!is_array($payload)) {
+        $payload = json_decode($body, true);
+        if (!is_array($payload) || isset($payload['error'])) {
             return null;
         }
 
-        // Basic claims validation
+        // Issuer harus Google
         $iss = $payload['iss'] ?? '';
         if ($iss !== 'https://accounts.google.com' && $iss !== 'accounts.google.com') {
-            // In unit tests or mock tokens, accept if marked as test or mock
-            if (!isset($payload['mock']) && !isset($payload['test'])) {
-                return null;
-            }
+            return null;
         }
 
-        // Check expiration
+        // Audience harus sama dengan GOOGLE_CLIENT_ID aplikasi ini.
+        // Jangan lewati cek ini: tanpanya token dari aplikasi Google
+        // lain bisa dipakai di sini.
+        $config = require __DIR__ . '/../config/config.php';
+        $expectedAud = (string)($config['google_oauth']['client_id'] ?? '');
+        $aud = (string)($payload['aud'] ?? '');
+        if ($expectedAud === '' || $aud === '' || !hash_equals($expectedAud, $aud)) {
+            return null;
+        }
+
+        // Expiration
         if (isset($payload['exp']) && time() >= (int)$payload['exp']) {
             return null;
         }
 
-        // Extract verified user attributes
-        $sub = $payload['sub'] ?? '';
-        $email = $payload['email'] ?? '';
+        $sub = (string)($payload['sub'] ?? '');
+        $email = (string)($payload['email'] ?? '');
+        if ($sub === '' && $email === '') {
+            return null;
+        }
 
-        if (empty($sub) && empty($email)) {
+        // email_verified dari tokeninfo berupa string 'true'/'false'
+        $emailVerified = $payload['email_verified'] ?? true;
+        if ($emailVerified === 'false' || $emailVerified === false || $emailVerified === 0) {
             return null;
         }
 
         return [
-            'google_id' => (string)($sub ?: hash('sha256', $email)),
+            'google_id' => $sub !== '' ? $sub : hash('sha256', $email),
             'email' => $email,
             'name' => $payload['name'] ?? explode('@', $email)[0],
             'picture' => $payload['picture'] ?? null,
-            'email_verified' => (bool)($payload['email_verified'] ?? true),
+            'email_verified' => true,
         ];
-    }
-
-    private static function base64UrlDecode(string $data): string|false {
-        $remainder = strlen($data) % 4;
-        if ($remainder) {
-            $data .= str_repeat('=', 4 - $remainder);
-        }
-        return base64_decode(strtr($data, '-_', '+/'));
     }
 }
 

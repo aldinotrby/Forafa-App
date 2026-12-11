@@ -16,6 +16,10 @@
 -- Table Cleanup
 -- ------------------------------------------------------------------------------
 SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS `policy_violations`;
+DROP TABLE IF EXISTS `platform_policies`;
+DROP TABLE IF EXISTS `identity_review_cases`;
+DROP TABLE IF EXISTS `email_otps`;
 DROP TABLE IF EXISTS `recommendation_results`;
 DROP TABLE IF EXISTS `recommendation_rules`;
 DROP TABLE IF EXISTS `notifications`;
@@ -135,12 +139,14 @@ CREATE TABLE `responses` (
   `reply` TEXT NULL,
   `shared` TINYINT(1) NOT NULL DEFAULT 0,
   `is_anonymous` TINYINT(1) NOT NULL DEFAULT 0,
+  `identity_status` VARCHAR(30) NOT NULL DEFAULT 'verified',
   `user_id` VARCHAR(50) NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_responses_interaction_id` (`interaction_id`),
   KEY `idx_responses_is_anonymous` (`is_anonymous`),
   KEY `idx_responses_user_id` (`user_id`),
+  KEY `idx_responses_identity_status` (`identity_status`),
   CONSTRAINT `fk_responses_interaction` FOREIGN KEY (`interaction_id`) REFERENCES `interactions` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_responses_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -195,6 +201,25 @@ CREATE TABLE `voting_answers` (
   CONSTRAINT `fk_voting_answers_question` FOREIGN KEY (`question_id`) REFERENCES `voting_questions` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+
+-- ------------------------------------------------------------------------------
+-- 8. Table: email_otps (Kode verifikasi pendaftaran 5 digit via email)
+-- ------------------------------------------------------------------------------
+CREATE TABLE `email_otps` (
+  `id` VARCHAR(50) NOT NULL,
+  `email` VARCHAR(255) NOT NULL,
+  `otp_hash` VARCHAR(64) NOT NULL,
+  `verification_token` VARCHAR(64) NULL,
+  `token_expires_at` DATETIME NULL,
+  `attempts` INT NOT NULL DEFAULT 0,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'pending',
+  `expires_at` DATETIME NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_email_otps_email` (`email`),
+  KEY `idx_email_otps_token` (`verification_token`),
+  KEY `idx_email_otps_expires` (`expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
 -- 9. Table: interaction_participants (Satu Identitas = Satu Voting per Link)
@@ -285,54 +310,7 @@ CREATE TABLE `notifications` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
--- 8. Table: otps (Verifikasi WhatsApp OTP & Anti-Spam)
--- ------------------------------------------------------------------------------
-CREATE TABLE `otps` (
-  `id` VARCHAR(50) NOT NULL,
-  `interaction_id` VARCHAR(50) NULL,
-  `phone_number` VARCHAR(30) NOT NULL,
-  `otp_hash` VARCHAR(64) NOT NULL,
-  `verification_token` VARCHAR(64) NULL,
-  `attempts` INT NOT NULL DEFAULT 0,
-  `status` VARCHAR(20) NOT NULL DEFAULT 'pending',
-  `expires_at` DATETIME NOT NULL,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  KEY `idx_otps_phone` (`phone_number`),
-  KEY `idx_otps_token` (`verification_token`),
-  KEY `idx_otps_expires` (`expires_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ------------------------------------------------------------------------------
--- 9. Table: interaction_participants (Pembatasan 1 Akun = 1 Suara Per Link)
--- ------------------------------------------------------------------------------
-CREATE TABLE `interaction_participants` (
-  `id` VARCHAR(50) NOT NULL,
-  `interaction_id` VARCHAR(50) NOT NULL,
-  `participant_type` VARCHAR(20) NOT NULL,
-  `identifier_hash` VARCHAR(64) NOT NULL,
-  `response_id` VARCHAR(50) NULL,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_participant` (`interaction_id`, `participant_type`, `identifier_hash`),
-  KEY `idx_participants_interaction` (`interaction_id`),
-  KEY `idx_participants_response` (`response_id`),
-  CONSTRAINT `fk_participants_interaction` FOREIGN KEY (`interaction_id`) REFERENCES `interactions` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ------------------------------------------------------------------------------
--- 10. Table: rate_limits (Pembatasan Frekuensi Permintaan / Rate Limiting)
--- ------------------------------------------------------------------------------
-CREATE TABLE `rate_limits` (
-  `key_hash` VARCHAR(64) NOT NULL,
-  `hits` INT NOT NULL DEFAULT 1,
-  `reset_at` DATETIME NOT NULL,
-  PRIMARY KEY (`key_hash`),
-  KEY `idx_rate_limits_reset` (`reset_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ------------------------------------------------------------------------------
--- 11. Table: identity_review_cases (Pemeriksaan Manual Identitas Kembar / Data Sama)
+-- 14. Table: identity_review_cases (Pemeriksaan Manual Identitas Kembar / Data Sama)
 -- ------------------------------------------------------------------------------
 CREATE TABLE `identity_review_cases` (
   `id` VARCHAR(50) NOT NULL,
@@ -358,7 +336,7 @@ CREATE TABLE `identity_review_cases` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
--- 12. Table: platform_policies (Kebijakan Platform & Larangan AI di Database)
+-- 15. Table: platform_policies (Kebijakan Platform & Larangan AI di Database)
 -- ------------------------------------------------------------------------------
 CREATE TABLE `platform_policies` (
   `policy_key` VARCHAR(80) NOT NULL,
@@ -370,7 +348,7 @@ CREATE TABLE `platform_policies` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
--- 13. Table: policy_violations (Log Penolakan Penggunaan AI & Input Tidak Valid)
+-- 16. Table: policy_violations (Log Penolakan Penggunaan AI & Input Tidak Valid)
 -- ------------------------------------------------------------------------------
 CREATE TABLE `policy_violations` (
   `id` VARCHAR(50) NOT NULL,

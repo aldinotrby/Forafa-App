@@ -221,23 +221,24 @@ jobs:
           fi
           echo "✅ Unverified submission correctly rejected (HTTP 422)."
 
-          echo "📝 Testing Public Submission /api/v1/public/taman-rw05/submit (Google-verified voter)..."
+          echo "📝 Testing Public Submission /api/v1/public/taman-rw05/submit (logged-in user)..."
           SUBMIT_RES=$(curl -s -f -X POST http://127.0.0.1:8000/api/v1/public/taman-rw05/submit \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $TOKEN" \
-            -d '{"name":"QA CI Bot","choice":"Taman Mekar Asri","verification":{"type":"google","identifier":"google:ci-test-sub"}}')
+            -d '{"name":"QA CI Bot","choice":"Taman Mekar Asri"}')
           echo "Submit response: $SUBMIT_RES"
           echo "$SUBMIT_RES" | grep '"message":"Tanggapan berhasil dikirim."'
 
-          echo "🚫 Testing duplicate Google vote is rejected (HTTP 409)..."
+          echo "🚫 Testing duplicate vote by same user is rejected (HTTP 409)..."
           DUP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:8000/api/v1/public/taman-rw05/submit \
             -H "Content-Type: application/json" \
-            -d '{"name":"QA CI Bot","choice":"Taman Mekar Asri","verification":{"type":"google","identifier":"google:ci-test-sub"}}')
+            -H "Authorization: Bearer $TOKEN" \
+            -d '{"name":"QA CI Bot","choice":"Taman Mekar Asri"}')
           if [ "$DUP_STATUS" != "409" ]; then
-            echo "❌ Duplicate Google vote expected HTTP 409, got $DUP_STATUS"
+            echo "❌ Duplicate vote expected HTTP 409, got $DUP_STATUS"
             exit 1
           fi
-          echo "✅ Duplicate Google vote correctly rejected (HTTP 409)."
+          echo "✅ Duplicate vote correctly rejected (HTTP 409)."
 
           echo "📋 Testing /api/v1/responses/mine (riwayat pengisi milik akun login)..."
           MINE_RES=$(curl -s -f -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/responses/mine)

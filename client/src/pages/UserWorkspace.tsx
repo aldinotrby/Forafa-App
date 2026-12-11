@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useStore, type Interaction, type Kind, type Response, type Status, type VoteQuestion } from '../services/store'
+import { addDays, isCappedKind, linkMaxEndDate, MAX_LINK_DAYS, useStore, type Interaction, type Kind, type Response, type Status, type VoteQuestion } from '../services/store'
 import { loadSeenResponseIds, markResponseSeen, markResponsesSeen } from '../services/ownerNotifications'
 import { MediaUpload } from '../components/MediaUpload'
 import { SessionStatus } from '../components/SessionStatus'
@@ -384,11 +384,15 @@ const jabatanTemplate = (): VoteQuestion[] =>
 function Create({ kind, onClose, onDone, ownerIdOverride }: { kind: Kind; onClose: () => void; onDone: (id: string) => void; ownerIdOverride?: string }) {
   const { addInteraction, user } = useStore()
   const m = KIND[kind]
+  // Voting & saran kritik: durasi paling lama 3 hari sejak link dibuat.
+  const capped = isCappedKind(kind)
+  const today = new Date().toISOString().slice(0, 10)
+  const maxEnd = addDays(today, MAX_LINK_DAYS)
   const [f, setF] = useState({
     title: '',
     description: '',
-    start: new Date().toISOString().slice(0, 10),
-    end: '',
+    start: today,
+    end: capped ? maxEnd : '',
     options: kind === 'vote' ? ['', ''] : kind === 'feedback' ? ['Umum'] : [] as string[],
     banner: '',
   })
@@ -403,6 +407,10 @@ function Create({ kind, onClose, onDone, ownerIdOverride }: { kind: Kind; onClos
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (capped) {
+      if (f.end && f.end < f.start) return alert('Tanggal berakhir harus sama atau setelah tanggal mulai.')
+      if (f.end && f.end > maxEnd) return alert(`Voting & saran kritik paling lama 3 hari sejak link dibuat — tanggal berakhir paling lambat ${maxEnd}.`)
+    }
     if (kind === 'vote' && multi) {
       const qs = questions
         .map((q, k) => ({ ...q, id: `q${k + 1}`, title: q.title.trim(), options: q.options.map((o) => ({ ...o, label: o.label.trim() })).filter((o) => o.label) }))
@@ -492,8 +500,9 @@ function Create({ kind, onClose, onDone, ownerIdOverride }: { kind: Kind; onClos
         )}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Mulai"><input type="date" className={inputCls} value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></Field>
-          <Field label="Berakhir"><input type="date" className={inputCls} value={f.end} min={f.start} onChange={(e) => setF({ ...f, end: e.target.value })} /></Field>
+          <Field label="Berakhir"><input type="date" className={inputCls} value={f.end} min={f.start} max={capped ? maxEnd : undefined} onChange={(e) => setF({ ...f, end: e.target.value })} /></Field>
         </div>
+        {capped && <p className="text-xs text-mute">Voting &amp; saran kritik aktif paling lama 3 hari sejak link dibuat — tanggal berakhir paling lambat {fmtDate(maxEnd)}.</p>}
         <div className="flex justify-end gap-2 pt-2">
           <Btn type="button" variant="ghost" onClick={onClose}>Batal</Btn>
           <Btn>Buat &amp; dapatkan link</Btn>
@@ -553,9 +562,10 @@ function Detail({ it, back, seenIds, onSeenChange, adminView }: { it: Interactio
               <Field label="Judul"><input className={inputCls} value={it.title} onChange={(e) => updateInteraction(it.id, { title: e.target.value })} /></Field>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Mulai"><input type="date" className={inputCls} value={it.start} onChange={(e) => updateInteraction(it.id, { start: e.target.value })} /></Field>
-                <Field label="Berakhir"><input type="date" className={inputCls} value={it.end} onChange={(e) => updateInteraction(it.id, { end: e.target.value })} /></Field>
+                <Field label="Berakhir"><input type="date" className={inputCls} value={it.end} max={isCappedKind(it.kind) ? linkMaxEndDate(it.createdAt) : undefined} onChange={(e) => updateInteraction(it.id, { end: e.target.value })} /></Field>
               </div>
             </div>
+            {isCappedKind(it.kind) && <p className="text-xs text-mute">Maks. 3 hari sejak link dibuat (paling lambat {fmtDate(linkMaxEndDate(it.createdAt))}) — tanggal yang lebih jauh dipotong otomatis.</p>}
             <Field label="Deskripsi"><textarea className={inputCls} rows={2} value={it.description} onChange={(e) => updateInteraction(it.id, { description: e.target.value })} /></Field>
             {it.questions?.length ? (
               <div className="space-y-3">
@@ -800,7 +810,7 @@ function Flow() {
       <Card className="p-6">
         <h2 className="font-display text-lg font-bold">Alur pengunjung (tanpa akun)</h2>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-xl bg-vote-soft p-4 text-sm"><b className="text-vote">Voting</b><p className="mt-1">Buka link → verifikasi Google di awal → jawab tiap pertanyaan (Ketua, Wakil, …) — bila ragu, pakai "Bantuan memilih voting yang tepat" → kirim vote</p></div>
+          <div className="rounded-xl bg-vote-soft p-4 text-sm"><b className="text-vote">Voting</b><p className="mt-1">Buka link → verifikasi Google di awal → jawab tiap pertanyaan (Ketua, Wakil, …) → kirim vote</p></div>
           <div className="rounded-xl bg-fb-soft p-4 text-sm"><b className="text-fb">Kritik &amp; Saran</b><p className="mt-1">Buka link → verifikasi Google di awal → isi nama → tulis masukan → kirim, lalu pantau status &amp; balasan di Riwayat Saya</p></div>
           <div className="rounded-xl bg-anon-soft p-4 text-sm"><b className="text-anon">Anonim</b><p className="mt-1">Buka link → verifikasi Google di awal → tulis pesan → kirim (tetap tampil sebagai Anonim ke pemilik link) → pantau status &amp; balasan di Riwayat Saya</p></div>
         </div>

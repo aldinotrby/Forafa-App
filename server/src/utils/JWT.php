@@ -40,7 +40,11 @@ class JWT {
         $payloadJson = self::base64UrlDecode($payloadEncoded);
         $signature = self::base64UrlDecode($signatureEncoded);
 
-        if (!$headerJson || !$payloadJson) {
+        // FIX: base64UrlDecode bisa mengembalikan false. Sebelumnya
+        // $signature=false diteruskan ke hash_equals() yang butuh
+        // string, sehingga token rusak memicu TypeError -> 500,
+        // bukan 401 seperti seharusnya.
+        if (!$headerJson || !$payloadJson || $signature === false) {
             return null;
         }
 

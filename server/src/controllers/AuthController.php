@@ -36,7 +36,11 @@ class AuthController {
         $username = trim($input['username'] ?? '');
         $email = trim($input['email'] ?? '');
         $password = $input['password'] ?? '';
-        $role = $input['role'] ?? 'User';
+        // FIX: role pendaftar publik dipaksa 'User' di server. Sebelumnya
+        // $input['role'] dipercaya dan 'Administrator' langsung dipakai,
+        // sehingga siapa pun bisa mendaftar sebagai admin. Pembuatan
+        // admin hanya lewat UserController::create() (requireAdmin).
+        $role = 'User';
         $verificationToken = trim((string)($input['verification_token'] ?? ''));
 
         if (!preg_match('/^[a-zA-Z0-9_]{3,20}$/', $username)) {
@@ -77,7 +81,7 @@ class AuthController {
             'username' => $username,
             'email' => $email,
             'password' => $password,
-            'role' => $role === 'Administrator' ? 'Administrator' : 'User',
+            'role' => $role,
         ]);
 
         $expireMinutes = (int)($config['session']['lifetime_minutes'] ?? $config['jwt']['expire_minutes'] ?? 1440);

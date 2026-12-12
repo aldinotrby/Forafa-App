@@ -339,7 +339,6 @@ class Interaction {
             'server_time' => $period['server_time'],
             'form_token' => self::issueWindowToken($row),
             'options' => is_array($options) ? array_values($options) : [],
-            'is_closed' => self::isClosed($row),
             'recommendation_enabled' => (bool)($row['recommendation_enabled'] ?? 0),
         ];
     }
@@ -438,9 +437,15 @@ class Interaction {
         $now = gmdate('Y-m-d H:i:s');
         $active = isset($data['active']) ? (int)(bool)$data['active'] : 1;
 
+        // FIX: $schedule sebelumnya tidak pernah dibuat di create(),
+        // sehingga start/end/start_at/end_at selalu null dan durasi
+        // voting hilang saat interaksi dibuat. Pakai validator yang
+        // sama dengan update().
+        $schedule = self::parseAndValidateSchedule($data);
+
         $stmt = $db->prepare("
-            INSERT INTO interactions (id, owner_id, kind, title, description, slug, active, start, end, options, recommendation_enabled, created_at)
-            VALUES (:id, :owner_id, :kind, :title, :description, :slug, :active, :start, :end, :options, :recommendation_enabled, :created_at)
+            INSERT INTO interactions (id, owner_id, kind, title, description, slug, active, start, end, start_at, end_at, options, recommendation_enabled, created_at)
+            VALUES (:id, :owner_id, :kind, :title, :description, :slug, :active, :start, :end, :start_at, :end_at, :options, :recommendation_enabled, :created_at)
         ");
         $stmt->execute([
             ':id' => $id,

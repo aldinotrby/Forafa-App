@@ -1,4 +1,5 @@
 <?php
+
 /**
  * Public Visitor Portal Controller (No Authentication Required)
  * Supports anonymous voting, real-name choice submission,
@@ -22,12 +23,14 @@ require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../config/config.php';
 
-class PublicController {
+class PublicController
+{
     /**
      * GET /public/{slug}
      * Returns interaction details along with active voting questions if present
      */
-    public static function getDetail(string $slug): void {
+    public static function getDetail(string $slug): void
+    {
         $db = Database::getConnection();
         $row = Interaction::findBySlug($db, $slug);
 
@@ -52,7 +55,8 @@ class PublicController {
      * Handles vote or feedback submission with option for Anonymous or Real Name,
      * multi-question branching, and conflict validation.
      */
-    public static function submit(string $slug): void {
+    public static function submit(string $slug): void
+    {
         $db = Database::getConnection();
         $interaction = Interaction::findBySlug($db, $slug);
 
@@ -82,21 +86,12 @@ class PublicController {
         InputPolicyMiddleware::enforcePublicSubmission($db, $input, $kind, "/public/{$slug}/submit");
 
         // 2. Rate Limiting per IP + Slug
+        // FIX: blok ini sebelumnya duplikat di bawah (inspect() dan
+        // enforce() dipanggil 2x dengan key berbeda), sehingga limit
+        // 5/menit terhitung 2x lebih cepat. Sekarang sekali saja.
         $config = require __DIR__ . '/../config/config.php';
         $submitMax = (int)($config['rate_limit']['submit_max_requests'] ?? 5);
         RateLimitMiddleware::enforce("submit_vote:{$slug}", $submitMax, 60);
-
-        // ------------------------------------------------------------------
-        // ANTI-SPAM: deteksi honeypot, submit terlalu cepat, dan UA scanner
-        // ------------------------------------------------------------------
-        SpamProtectionMiddleware::inspect($input);
-
-        // ------------------------------------------------------------------
-        // RATE LIMITING: batasi frekuensi submit per IP
-        // ------------------------------------------------------------------
-        $config = require __DIR__ . '/../config/config.php';
-        $maxSubmit = (int)($config['rate_limit']['submit_max_requests'] ?? 5);
-        RateLimitMiddleware::enforce('submit_public', $maxSubmit, 60);
 
         $name = isset($input['name']) ? trim((string)$input['name']) : null;
         $choice = isset($input['choice']) ? trim((string)$input['choice']) : null;
@@ -155,28 +150,48 @@ class PublicController {
         // - Verifikasi Google wajib: 1 akun Google = 1 suara per interaksi
         // - Satu akun (login session, termasuk Google) hanya boleh 1x vote
         //
-        // Kontrak input (frontend): verifikasi dikirim sebagai objek
-        //   verification: { type: 'google',
-        //                 identifier: 'google:<sub>' }
-        // Field top-level lama (verifiedVia / voterKey) tetap diterima
-        // sebagai fallback. Google tidak memakai token: key google:<sub>
-        // sudah divalidasi di client lewat Google Identity Services.
+        // FIX: sebelumnya kunci 'google:<sub>' dari client
+        // (verification.identifier / voterKey) dipercaya begitu saja
+        // tanpa verifikasi token di server, jadi siapa pun bisa
+        // membuat kunci palsu dan vote berkali-kali. Sekarang kunci
+        // Google hanya berasal dari identitas yang SUDAH diverifikasi
+        // server: (a) google_token/id_token yang diverifikasi lewat
+        // GoogleAuth::verifyIdToken() di IdentityResolver, atau
+        // (b) id_token yang dikirim di verification.id_token /
+        // credential, atau (c) akun yang sudah login (Bearer JWT
+        // backend, mis. hasil POST /auth/google). voterKey mentah
+        // dari client TIDAK lagi diterima.
         //
         // Metode OTP WhatsApp sudah dihapus — endpoint
         // /public/{slug}/otp/* beserta model OTP tidak ada lagi.
         // ------------------------------------------------------------------
         $verification = is_array($input['verification'] ?? null) ? $input['verification'] : [];
-        $verifyType = strtolower(trim((string)($verification['type'] ?? $input['verifiedVia'] ?? $input['verified_via'] ?? '')));
-        $verifyIdentifier = trim((string)($verification['identifier'] ?? $input['voterKey'] ?? $input['voter_key'] ?? ''));
+        $verifiedGoogleKey = null;
+
+        $googleIdToken = trim((string)(
+            $verification['id_token'] ?? $verification['credential'] ?? $verification['token'] ??
+            $input['google_token'] ?? $input['google_id_token'] ?? $input['id_token'] ?? ''
+        ));
+        if ($googleIdToken !== '') {
+            $googlePayload = GoogleAuth::verifyIdToken($googleIdToken);
+            if (!$googlePayload) {
+                ApiResponse::error("Token Google OAuth tidak valid atau telah kedaluwarsa.", 401);
+            }
+            $verifiedGoogleKey = 'google:' . $googlePayload['google_id'];
+        } elseif (($resolvedIdentity['provider'] ?? '') === Participant::TYPE_GOOGLE
+            && !empty($resolvedIdentity['raw_identifier'])
+        ) {
+            // Sudah diverifikasi di IdentityResolver::resolvePlatformIdentity()
+            $verifiedGoogleKey = 'google:' . $resolvedIdentity['raw_identifier'];
+        }
 
         if ($kind === 'vote') {
-            $verifiedGoogleKey = $verifyIdentifier !== '' ? $verifyIdentifier : trim((string)($input['voterKey'] ?? ''));
-            if ($verifyType !== 'google' || $verifiedGoogleKey === '' || !str_starts_with($verifiedGoogleKey, 'google:')) {
+            if ($verifiedGoogleKey === null && !$sessionUser) {
                 ApiResponse::error("Verifikasi Google wajib untuk voting. Login dengan Google terlebih dahulu.", 422);
             }
 
             // 1 akun Google = 1 vote per interaksi
-            if (Participant::hasVoted($db, $interaction['id'], Participant::TYPE_GOOGLE, $verifiedGoogleKey)) {
+            if ($verifiedGoogleKey !== null && Participant::hasVoted($db, $interaction['id'], Participant::TYPE_GOOGLE, $verifiedGoogleKey)) {
                 ApiResponse::error("Akun Google ini sudah pernah digunakan untuk mengisi voting ini. Setiap akun hanya dapat mengisi satu kali.", 409);
             }
 
@@ -228,7 +243,7 @@ class PublicController {
                         }
                         ApiResponse::error(
                             "Tidak ada aturan rekomendasi yang cocok untuk pertanyaan " . implode(', ', $missingTitles) .
-                            ". Silakan gunakan mode pemilihan manual.",
+                                ". Silakan gunakan mode pemilihan manual.",
                             422
                         );
                     }
@@ -272,7 +287,6 @@ class PublicController {
                     }
                 }
                 $choice = implode(', ', $summaryParts);
-
             } else {
                 // Single-question legacy vote
                 if (empty($choice)) {
@@ -286,7 +300,6 @@ class PublicController {
                     ApiResponse::error("Pilihan tidak valid untuk voting ini.", 400);
                 }
             }
-
         } elseif ($kind === 'feedback') {
             if (empty($message)) {
                 ApiResponse::error("Pesan aspirasi / masukan wajib diisi.", 422);
@@ -327,7 +340,11 @@ class PublicController {
 
         // Kunci partisipasi (anti pengisian berulang) sebelum menyimpan jawaban.
         // Unique key di interaction_participants mencegah race condition / double-submit.
-        if ($kind === 'vote' && $verifiedGoogleKey !== null) {
+        // FIX: kunci user sebelumnya hanya ditulis bila ada Google key, sehingga
+        // vote kedua dari akun login yang sama lolos dari hasVoted lalu menabrak
+        // UNIQUE KEY uk_ri_platform_identity di response_identities (HTTP 500).
+        // Sekarang kunci user selalu ditulis untuk vote, apa pun metode verifikasinya.
+        if ($kind === 'vote') {
             if ($verifiedGoogleKey !== null) {
                 $lockedGoogle = Participant::recordVote($db, $interaction['id'], Participant::TYPE_GOOGLE, $verifiedGoogleKey, $response['id']);
                 if (!$lockedGoogle) {
@@ -337,7 +354,11 @@ class PublicController {
             }
 
             if ($sessionUser) {
-                Participant::recordVote($db, $interaction['id'], Participant::TYPE_USER, (string)$sessionUser['id'], $response['id']);
+                $lockedUser = Participant::recordVote($db, $interaction['id'], Participant::TYPE_USER, (string)$sessionUser['id'], $response['id']);
+                if (!$lockedUser) {
+                    ResponseModel::delete($db, $response['id']);
+                    ApiResponse::error("Akun ini sudah pernah mengisi voting ini. Setiap akun hanya dapat mengisi satu kali.", 409);
+                }
             }
         }
 
@@ -375,7 +396,8 @@ class PublicController {
      * Mengembalikan data user bila session valid, null bila tidak ada/gagal
      * (tidak menghentikan request — submit publik tetap anonim).
      */
-    private static function resolveSessionUser(PDO $db): ?array {
+    private static function resolveSessionUser(PDO $db): ?array
+    {
         $token = AuthMiddleware::getBearerToken();
         if (!$token) {
             return null;

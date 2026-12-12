@@ -43,9 +43,14 @@ if (!function_exists('loadEnv')) {
         }
     }
 
-    // Automatically load .env from server root or fallback to .env.example
+    // FIX: sebelumnya .env.example ikut dimuat sebagai fallback,
+    // sehingga nilai placeholder (mis. MAIL_APP_PASSWORD=
+    // 'your_gmail_app_password_16_chars' dan GOOGLE_CLIENT_ID dummy)
+    // dianggap sudah terkonfigurasi. Akibatnya register menuntut
+    // verifikasi OTP padahal SMTP tidak akan pernah berhasil, dan
+    // JWT secret default ikut terpakai. Sekarang hanya .env yang
+    // dimuat; nilai yang hilang memakai default aman di env() di bawah.
     loadEnv(__DIR__ . '/../../.env');
-    loadEnv(__DIR__ . '/../../.env.example');
 }
 
 // Helper to get environment variable with fallback

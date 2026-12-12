@@ -45,6 +45,10 @@ jobs:
         working-directory: client
         run: npx tsc --noEmit
 
+      - name: Run Client Unit Tests (Vitest)
+        working-directory: client
+        run: npm test
+
       - name: Build Production Bundle (Vite)
         working-directory: client
         run: npm run build

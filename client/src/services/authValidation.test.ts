@@ -17,10 +17,7 @@ import {
 
 describe('validateUsername', () => {
   it('UT-01 menerima username valid (huruf, angka, underscore)', () => {
-    // DEMO QUALITY GATE (Tugas 4): ekspektasi ini SENGAJA dibuat salah
-    // untuk membuktikan PR dengan test gagal terkunci tombol merge-nya.
-    // Komit berikutnya memulihkan ekspektasi yang benar (toBeNull).
-    expect(validateUsername('rina_desa2')).toBe('sengaja gagal untuk demo quality gate')
+    expect(validateUsername('rina_desa2')).toBeNull()
   })
 
   it('UT-02 menolak username kosong atau hanya spasi', () => {

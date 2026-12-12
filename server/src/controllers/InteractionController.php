@@ -56,8 +56,11 @@ class InteractionController {
         }
 
         if ($search !== null) {
-            $sql .= " AND (LOWER(title) LIKE :search OR LOWER(description) LIKE :search OR LOWER(slug) LIKE :search)";
-            $params[':search'] = '%' . strtolower($search) . '%';
+            $sql .= " AND (LOWER(title) LIKE :search_title OR LOWER(description) LIKE :search_desc OR LOWER(slug) LIKE :search_slug)";
+            $pattern = '%' . strtolower($search) . '%';
+            $params[':search_title'] = $pattern;
+            $params[':search_desc'] = $pattern;
+            $params[':search_slug'] = $pattern;
         }
 
         $sql .= " ORDER BY created_at DESC LIMIT :limit OFFSET :skip";

@@ -62,8 +62,11 @@ class ResponseController {
                 $params[':identity_status'] = $identityStatus;
             }
             if ($search !== null) {
-                $sql .= " AND (LOWER(r.message) LIKE :search OR LOWER(ri.name) LIKE :search OR LOWER(r.choice) LIKE :search)";
-                $params[':search'] = '%' . strtolower($search) . '%';
+                $sql .= " AND (LOWER(r.message) LIKE :search_message OR LOWER(ri.name) LIKE :search_name OR LOWER(r.choice) LIKE :search_choice)";
+                $pattern = '%' . strtolower($search) . '%';
+                $params[':search_message'] = $pattern;
+                $params[':search_name'] = $pattern;
+                $params[':search_choice'] = $pattern;
             }
 
             $sql .= " ORDER BY r.created_at DESC LIMIT :limit OFFSET :skip";

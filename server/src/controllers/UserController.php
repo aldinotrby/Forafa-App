@@ -27,8 +27,10 @@ class UserController {
             $sql = "SELECT * FROM users WHERE 1=1";
             $params = [];
             if ($search !== null) {
-                $sql .= " AND (LOWER(username) LIKE :search OR LOWER(email) LIKE :search)";
-                $params[':search'] = '%' . strtolower($search) . '%';
+                $sql .= " AND (LOWER(username) LIKE :search_username OR LOWER(email) LIKE :search_email)";
+                $pattern = '%' . strtolower($search) . '%';
+                $params[':search_username'] = $pattern;
+                $params[':search_email'] = $pattern;
             }
             if ($role !== null) {
                 $sql .= " AND role = :role";

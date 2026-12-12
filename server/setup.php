@@ -56,8 +56,36 @@ try {
     output("📄 Membaca dan mengeksekusi skema database.sql...", $isCli);
     $sql = file_get_contents($sqlFile);
 
-    // Execute SQL script
-    $pdo->exec($sql);
+    // FIX: sebelumnya seluruh database.sql dijalankan dalam satu
+    // PDO::exec(). PDO MySQL tidak menjamin multi-statement jalan
+    // semua, sehingga skema bisa terbentuk sebagian dan endpoint
+    // berikutnya 500 karena tabel hilang. Sekarang file dipecah
+    // per statement (abaikan komentar/statement kosong) dan
+    // dieksekusi satu per satu; statement yang gagal langsung
+    // menghentikan setup dengan pesan yang jelas.
+    $statements = [];
+    $current = '';
+    foreach (explode("\n", $sql) as $line) {
+        $trimmed = trim($line);
+        if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+            continue;
+        }
+        $current .= $line . "\n";
+        if (str_ends_with(rtrim($line), ';')) {
+            $statements[] = $current;
+            $current = '';
+        }
+    }
+    if (trim($current) !== '') {
+        $statements[] = $current;
+    }
+    foreach ($statements as $i => $statement) {
+        try {
+            $pdo->exec($statement);
+        } catch (Throwable $e) {
+            throw new Exception("Gagal mengeksekusi statement #" . ($i + 1) . " di database.sql: " . $e->getMessage());
+        }
+    }
 
     output("🎉 Inisialisasi database berhasil!", $isCli);
     output("--------------------------------------------------", $isCli);

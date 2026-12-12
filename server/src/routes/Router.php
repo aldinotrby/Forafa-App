@@ -75,7 +75,12 @@ class Router {
                     call_user_func_array($route['handler'], $params);
                     return;
                 } catch (Throwable $e) {
-                    ApiResponse::error("Internal Server Error: " . $e->getMessage(), 500);
+                    // FIX: sebelumnya pesan exception internal (bisa berisi
+                    // detail DB / path file) dikirim ke client. Sekarang
+                    // hanya pesan generik yang dikirim; detailnya dicatat
+                    // di error log server untuk debugging.
+                    error_log('Forafa-App 500 ' . $route['method'] . ' ' . $route['pattern'] . ': ' . $e->getMessage());
+                    ApiResponse::error("Terjadi kesalahan internal pada server.", 500);
                 }
             }
         }

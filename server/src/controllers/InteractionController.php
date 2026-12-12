@@ -101,7 +101,12 @@ class InteractionController {
 
         $db = Database::getConnection();
         Recommendation::ensureTablesExist($db);
-        $created = Interaction::create($db, $input, $targetOwnerId);
+        try {
+            $created = Interaction::create($db, $input, $targetOwnerId);
+        } catch (InvalidArgumentException $e) {
+            // Jadwal tidak valid adalah kesalahan input (422), bukan 500.
+            ApiResponse::error($e->getMessage(), 422);
+        }
 
         ApiResponse::json($created, 201);
     }
@@ -147,7 +152,11 @@ class InteractionController {
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
         Recommendation::ensureTablesExist($db);
-        $updated = Interaction::update($db, $id, $input);
+        try {
+            $updated = Interaction::update($db, $id, $input);
+        } catch (InvalidArgumentException $e) {
+            ApiResponse::error($e->getMessage(), 422);
+        }
 
         ApiResponse::json($updated, 200);
     }

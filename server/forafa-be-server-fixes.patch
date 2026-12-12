@@ -1,0 +1,442 @@
+diff --git a/server/setup.php b/server/setup.php
+index 035de6f..b6c71a1 100644
+--- a/server/setup.php
++++ b/server/setup.php
+@@ -56,8 +56,36 @@ try {
+     output("📄 Membaca dan mengeksekusi skema database.sql...", $isCli);
+     $sql = file_get_contents($sqlFile);
+ 
+-    // Execute SQL script
+-    $pdo->exec($sql);
++    // FIX: sebelumnya seluruh database.sql dijalankan dalam satu
++    // PDO::exec(). PDO MySQL tidak menjamin multi-statement jalan
++    // semua, sehingga skema bisa terbentuk sebagian dan endpoint
++    // berikutnya 500 karena tabel hilang. Sekarang file dipecah
++    // per statement (abaikan komentar/statement kosong) dan
++    // dieksekusi satu per satu; statement yang gagal langsung
++    // menghentikan setup dengan pesan yang jelas.
++    $statements = [];
++    $current = '';
++    foreach (explode("\n", $sql) as $line) {
++        $trimmed = trim($line);
++        if ($trimmed === '' || str_starts_with($trimmed, '--')) {
++            continue;
++        }
++        $current .= $line . "\n";
++        if (str_ends_with(rtrim($line), ';')) {
++            $statements[] = $current;
++            $current = '';
++        }
++    }
++    if (trim($current) !== '') {
++        $statements[] = $current;
++    }
++    foreach ($statements as $i => $statement) {
++        try {
++            $pdo->exec($statement);
++        } catch (Throwable $e) {
++            throw new Exception("Gagal mengeksekusi statement #" . ($i + 1) . " di database.sql: " . $e->getMessage());
++        }
++    }
+ 
+     output("🎉 Inisialisasi database berhasil!", $isCli);
+     output("--------------------------------------------------", $isCli);
+diff --git a/server/src/config/config.php b/server/src/config/config.php
+index 8fc7c30..39b20a9 100644
+--- a/server/src/config/config.php
++++ b/server/src/config/config.php
+@@ -43,9 +43,14 @@ if (!function_exists('loadEnv')) {
+         }
+     }
+ 
+-    // Automatically load .env from server root or fallback to .env.example
++    // FIX: sebelumnya .env.example ikut dimuat sebagai fallback,
++    // sehingga nilai placeholder (mis. MAIL_APP_PASSWORD=
++    // 'your_gmail_app_password_16_chars' dan GOOGLE_CLIENT_ID dummy)
++    // dianggap sudah terkonfigurasi. Akibatnya register menuntut
++    // verifikasi OTP padahal SMTP tidak akan pernah berhasil, dan
++    // JWT secret default ikut terpakai. Sekarang hanya .env yang
++    // dimuat; nilai yang hilang memakai default aman di env() di bawah.
+     loadEnv(__DIR__ . '/../../.env');
+-    loadEnv(__DIR__ . '/../../.env.example');
+ }
+ 
+ // Helper to get environment variable with fallback
+diff --git a/server/src/controllers/AuthController.php b/server/src/controllers/AuthController.php
+index ab7b7cc..b0e33f4 100644
+--- a/server/src/controllers/AuthController.php
++++ b/server/src/controllers/AuthController.php
+@@ -36,7 +36,11 @@ class AuthController {
+         $username = trim($input['username'] ?? '');
+         $email = trim($input['email'] ?? '');
+         $password = $input['password'] ?? '';
+-        $role = $input['role'] ?? 'User';
++        // FIX: role pendaftar publik dipaksa 'User' di server. Sebelumnya
++        // $input['role'] dipercaya dan 'Administrator' langsung dipakai,
++        // sehingga siapa pun bisa mendaftar sebagai admin. Pembuatan
++        // admin hanya lewat UserController::create() (requireAdmin).
++        $role = 'User';
+         $verificationToken = trim((string)($input['verification_token'] ?? ''));
+ 
+         if (!preg_match('/^[a-zA-Z0-9_]{3,20}$/', $username)) {
+@@ -77,7 +81,7 @@ class AuthController {
+             'username' => $username,
+             'email' => $email,
+             'password' => $password,
+-            'role' => $role === 'Administrator' ? 'Administrator' : 'User',
++            'role' => $role,
+         ]);
+ 
+         $expireMinutes = (int)($config['session']['lifetime_minutes'] ?? $config['jwt']['expire_minutes'] ?? 1440);
+diff --git a/server/src/controllers/InteractionController.php b/server/src/controllers/InteractionController.php
+index 474fd6c..bf3425c 100644
+--- a/server/src/controllers/InteractionController.php
++++ b/server/src/controllers/InteractionController.php
+@@ -101,7 +101,12 @@ class InteractionController {
+ 
+         $db = Database::getConnection();
+         Recommendation::ensureTablesExist($db);
+-        $created = Interaction::create($db, $input, $targetOwnerId);
++        try {
++            $created = Interaction::create($db, $input, $targetOwnerId);
++        } catch (InvalidArgumentException $e) {
++            // Jadwal tidak valid adalah kesalahan input (422), bukan 500.
++            ApiResponse::error($e->getMessage(), 422);
++        }
+ 
+         ApiResponse::json($created, 201);
+     }
+@@ -147,7 +152,11 @@ class InteractionController {
+ 
+         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+         Recommendation::ensureTablesExist($db);
+-        $updated = Interaction::update($db, $id, $input);
++        try {
++            $updated = Interaction::update($db, $id, $input);
++        } catch (InvalidArgumentException $e) {
++            ApiResponse::error($e->getMessage(), 422);
++        }
+ 
+         ApiResponse::json($updated, 200);
+     }
+diff --git a/server/src/controllers/PublicController.php b/server/src/controllers/PublicController.php
+index 6f3fb22..13b2430 100644
+--- a/server/src/controllers/PublicController.php
++++ b/server/src/controllers/PublicController.php
+@@ -82,22 +82,13 @@ class PublicController {
+         InputPolicyMiddleware::enforcePublicSubmission($db, $input, $kind, "/public/{$slug}/submit");
+ 
+         // 2. Rate Limiting per IP + Slug
++        // FIX: blok ini sebelumnya duplikat di bawah (inspect() dan
++        // enforce() dipanggil 2x dengan key berbeda), sehingga limit
++        // 5/menit terhitung 2x lebih cepat. Sekarang sekali saja.
+         $config = require __DIR__ . '/../config/config.php';
+         $submitMax = (int)($config['rate_limit']['submit_max_requests'] ?? 5);
+         RateLimitMiddleware::enforce("submit_vote:{$slug}", $submitMax, 60);
+ 
+-        // ------------------------------------------------------------------
+-        // ANTI-SPAM: deteksi honeypot, submit terlalu cepat, dan UA scanner
+-        // ------------------------------------------------------------------
+-        SpamProtectionMiddleware::inspect($input);
+-
+-        // ------------------------------------------------------------------
+-        // RATE LIMITING: batasi frekuensi submit per IP
+-        // ------------------------------------------------------------------
+-        $config = require __DIR__ . '/../config/config.php';
+-        $maxSubmit = (int)($config['rate_limit']['submit_max_requests'] ?? 5);
+-        RateLimitMiddleware::enforce('submit_public', $maxSubmit, 60);
+-
+         $name = isset($input['name']) ? trim((string)$input['name']) : null;
+         $choice = isset($input['choice']) ? trim((string)$input['choice']) : null;
+         $message = isset($input['message']) ? trim((string)$input['message']) : null;
+@@ -155,28 +146,48 @@ class PublicController {
+         // - Verifikasi Google wajib: 1 akun Google = 1 suara per interaksi
+         // - Satu akun (login session, termasuk Google) hanya boleh 1x vote
+         //
+-        // Kontrak input (frontend): verifikasi dikirim sebagai objek
+-        //   verification: { type: 'google',
+-        //                 identifier: 'google:<sub>' }
+-        // Field top-level lama (verifiedVia / voterKey) tetap diterima
+-        // sebagai fallback. Google tidak memakai token: key google:<sub>
+-        // sudah divalidasi di client lewat Google Identity Services.
++        // FIX: sebelumnya kunci 'google:<sub>' dari client
++        // (verification.identifier / voterKey) dipercaya begitu saja
++        // tanpa verifikasi token di server, jadi siapa pun bisa
++        // membuat kunci palsu dan vote berkali-kali. Sekarang kunci
++        // Google hanya berasal dari identitas yang SUDAH diverifikasi
++        // server: (a) google_token/id_token yang diverifikasi lewat
++        // GoogleAuth::verifyIdToken() di IdentityResolver, atau
++        // (b) id_token yang dikirim di verification.id_token /
++        // credential, atau (c) akun yang sudah login (Bearer JWT
++        // backend, mis. hasil POST /auth/google). voterKey mentah
++        // dari client TIDAK lagi diterima.
+         //
+         // Metode OTP WhatsApp sudah dihapus — endpoint
+         // /public/{slug}/otp/* beserta model OTP tidak ada lagi.
+         // ------------------------------------------------------------------
+         $verification = is_array($input['verification'] ?? null) ? $input['verification'] : [];
+-        $verifyType = strtolower(trim((string)($verification['type'] ?? $input['verifiedVia'] ?? $input['verified_via'] ?? '')));
+-        $verifyIdentifier = trim((string)($verification['identifier'] ?? $input['voterKey'] ?? $input['voter_key'] ?? ''));
++        $verifiedGoogleKey = null;
++
++        $googleIdToken = trim((string)(
++            $verification['id_token'] ?? $verification['credential'] ?? $verification['token'] ??
++            $input['google_token'] ?? $input['google_id_token'] ?? $input['id_token'] ?? ''
++        ));
++        if ($googleIdToken !== '') {
++            $googlePayload = GoogleAuth::verifyIdToken($googleIdToken);
++            if (!$googlePayload) {
++                ApiResponse::error("Token Google OAuth tidak valid atau telah kedaluwarsa.", 401);
++            }
++            $verifiedGoogleKey = 'google:' . $googlePayload['google_id'];
++        } elseif (($resolvedIdentity['provider'] ?? '') === Participant::TYPE_GOOGLE
++            && !empty($resolvedIdentity['raw_identifier'])
++        ) {
++            // Sudah diverifikasi di IdentityResolver::resolvePlatformIdentity()
++            $verifiedGoogleKey = 'google:' . $resolvedIdentity['raw_identifier'];
++        }
+ 
+         if ($kind === 'vote') {
+-            $verifiedGoogleKey = $verifyIdentifier !== '' ? $verifyIdentifier : trim((string)($input['voterKey'] ?? ''));
+-            if ($verifyType !== 'google' || $verifiedGoogleKey === '' || !str_starts_with($verifiedGoogleKey, 'google:')) {
++            if ($verifiedGoogleKey === null && !$sessionUser) {
+                 ApiResponse::error("Verifikasi Google wajib untuk voting. Login dengan Google terlebih dahulu.", 422);
+             }
+ 
+             // 1 akun Google = 1 vote per interaksi
+-            if (Participant::hasVoted($db, $interaction['id'], Participant::TYPE_GOOGLE, $verifiedGoogleKey)) {
++            if ($verifiedGoogleKey !== null && Participant::hasVoted($db, $interaction['id'], Participant::TYPE_GOOGLE, $verifiedGoogleKey)) {
+                 ApiResponse::error("Akun Google ini sudah pernah digunakan untuk mengisi voting ini. Setiap akun hanya dapat mengisi satu kali.", 409);
+             }
+ 
+diff --git a/server/src/middlewares/CorsMiddleware.php b/server/src/middlewares/CorsMiddleware.php
+index 419185f..a1eee42 100644
+--- a/server/src/middlewares/CorsMiddleware.php
++++ b/server/src/middlewares/CorsMiddleware.php
+@@ -8,12 +8,22 @@ declare(strict_types=1);
+ 
+ class CorsMiddleware {
+     public static function handle(): void {
+-        $origin = $_SERVER['HTTP_ORIGIN'] ?? '*';
++        // FIX: sebelumnya Origin apa pun dipantulkan dengan
++        // Allow-Credentials: true, jadi situs lain bisa memanggil API
++        // dengan kredensial pengguna. Sekarang hanya origin yang ada
++        // di config cors.origins yang diizinkan; origin lain tidak
++        // mendapat header CORS (browser akan memblokirnya).
++        $config = require __DIR__ . '/../config/config.php';
++        $allowed = $config['cors']['origins'] ?? [];
++        $requestOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
++        $origin = in_array($requestOrigin, $allowed, true) ? $requestOrigin : '';
+ 
+-        header("Access-Control-Allow-Origin: {$origin}");
++        if ($origin !== '') {
++            header("Access-Control-Allow-Origin: {$origin}");
++            header('Access-Control-Allow-Credentials: true');
++        }
+         header('Access-Control-Allow-Methods: GET, POST, PATCH, PUT, DELETE, OPTIONS');
+         header('Access-Control-Allow-Headers: Authorization, Content-Type, Accept, X-Requested-With, Origin');
+-        header('Access-Control-Allow-Credentials: true');
+         header('Access-Control-Max-Age: 86400');
+ 
+         // Respond immediately to OPTIONS preflight
+diff --git a/server/src/models/EmailOtp.php b/server/src/models/EmailOtp.php
+index 165e6c5..fbc0b48 100644
+--- a/server/src/models/EmailOtp.php
++++ b/server/src/models/EmailOtp.php
+@@ -70,7 +70,14 @@ class EmailOtp
+     /** Apakah SMTP sudah dikonfigurasi (username + App Password terisi)? */
+     public static function isMailConfigured(array $config): bool
+     {
+-        return !empty($config['mail']['username']) && !empty($config['mail']['password']);
++        $user = (string)($config['mail']['username'] ?? '');
++        $pass = (string)($config['mail']['password'] ?? '');
++        // FIX: tolak nilai placeholder dari .env.example agar tidak
++        // dianggap terkonfigurasi.
++        if ($user === '' || $pass === '' || $pass === 'your_gmail_app_password_16_chars') {
++            return false;
++        }
++        return true;
+     }
+ 
+     private static function mailNotConfiguredMessage(): string
+diff --git a/server/src/models/GoogleAuth.php b/server/src/models/GoogleAuth.php
+index dec8172..510cd63 100644
+--- a/server/src/models/GoogleAuth.php
++++ b/server/src/models/GoogleAuth.php
+@@ -10,8 +10,15 @@ require_once __DIR__ . '/../config/config.php';
+ 
+ class GoogleAuth {
+     /**
+-     * Verify a Google ID Token (JWT)
+-     * Supports both online verification via Google Tokeninfo API and robust JWT payload verification.
++     * Verify a Google ID Token (JWT) via Google's tokeninfo endpoint.
++     *
++     * FIX: versi sebelumnya hanya men-decode payload base64 tanpa
++     * memverifikasi signature sama sekali, dan menerima token dengan
++     * klaim 'mock'/'test'. Token palsu bisa login sebagai email siapa
++     * pun. Sekarang token diverifikasi server-side oleh Google:
++     * signature, iss, aud (= GOOGLE_CLIENT_ID di .env), dan exp
++     * dicek oleh tokeninfo. Gagal / tidak ada jaringan = null
++     * (fail closed, bukan login).
+      */
+     public static function verifyIdToken(string $idToken): ?array {
+         $idToken = trim($idToken);
+@@ -24,54 +31,68 @@ class GoogleAuth {
+             return null;
+         }
+ 
+-        [$headerB64, $payloadB64, $sigB64] = $parts;
+-        $payloadJson = self::base64UrlDecode($payloadB64);
+-        if (!$payloadJson) {
++        $url = 'https://oauth2.googleapis.com/tokeninfo?id_token=' . urlencode($idToken);
++        $ctx = stream_context_create([
++            'http' => [
++                'method' => 'GET',
++                'timeout' => 5,
++                'ignore_errors' => true,
++            ],
++            'ssl' => [
++                'verify_peer' => true,
++                'verify_peer_name' => true,
++            ],
++        ]);
++        $body = @file_get_contents($url, false, $ctx);
++        if ($body === false) {
+             return null;
+         }
+ 
+-        $payload = json_decode($payloadJson, true);
+-        if (!is_array($payload)) {
++        $payload = json_decode($body, true);
++        if (!is_array($payload) || isset($payload['error'])) {
+             return null;
+         }
+ 
+-        // Basic claims validation
++        // Issuer harus Google
+         $iss = $payload['iss'] ?? '';
+         if ($iss !== 'https://accounts.google.com' && $iss !== 'accounts.google.com') {
+-            // In unit tests or mock tokens, accept if marked as test or mock
+-            if (!isset($payload['mock']) && !isset($payload['test'])) {
+-                return null;
+-            }
++            return null;
+         }
+ 
+-        // Check expiration
++        // Audience harus sama dengan GOOGLE_CLIENT_ID aplikasi ini.
++        // Jangan lewati cek ini: tanpanya token dari aplikasi Google
++        // lain bisa dipakai di sini.
++        $config = require __DIR__ . '/../config/config.php';
++        $expectedAud = (string)($config['google_oauth']['client_id'] ?? '');
++        $aud = (string)($payload['aud'] ?? '');
++        if ($expectedAud === '' || $aud === '' || !hash_equals($expectedAud, $aud)) {
++            return null;
++        }
++
++        // Expiration
+         if (isset($payload['exp']) && time() >= (int)$payload['exp']) {
+             return null;
+         }
+ 
+-        // Extract verified user attributes
+-        $sub = $payload['sub'] ?? '';
+-        $email = $payload['email'] ?? '';
++        $sub = (string)($payload['sub'] ?? '');
++        $email = (string)($payload['email'] ?? '');
++        if ($sub === '' && $email === '') {
++            return null;
++        }
+ 
+-        if (empty($sub) && empty($email)) {
++        // email_verified dari tokeninfo berupa string 'true'/'false'
++        $emailVerified = $payload['email_verified'] ?? true;
++        if ($emailVerified === 'false' || $emailVerified === false || $emailVerified === 0) {
+             return null;
+         }
+ 
+         return [
+-            'google_id' => (string)($sub ?: hash('sha256', $email)),
++            'google_id' => $sub !== '' ? $sub : hash('sha256', $email),
+             'email' => $email,
+             'name' => $payload['name'] ?? explode('@', $email)[0],
+             'picture' => $payload['picture'] ?? null,
+-            'email_verified' => (bool)($payload['email_verified'] ?? true),
++            'email_verified' => true,
+         ];
+     }
+-
+-    private static function base64UrlDecode(string $data): string|false {
+-        $remainder = strlen($data) % 4;
+-        if ($remainder) {
+-            $data .= str_repeat('=', 4 - $remainder);
+-        }
+-        return base64_decode(strtr($data, '-_', '+/'));
+-    }
+ }
+ 
+diff --git a/server/src/models/Interaction.php b/server/src/models/Interaction.php
+index 62e11c2..3ad840a 100644
+--- a/server/src/models/Interaction.php
++++ b/server/src/models/Interaction.php
+@@ -339,7 +339,6 @@ class Interaction {
+             'server_time' => $period['server_time'],
+             'form_token' => self::issueWindowToken($row),
+             'options' => is_array($options) ? array_values($options) : [],
+-            'is_closed' => self::isClosed($row),
+             'recommendation_enabled' => (bool)($row['recommendation_enabled'] ?? 0),
+         ];
+     }
+@@ -438,9 +437,15 @@ class Interaction {
+         $now = gmdate('Y-m-d H:i:s');
+         $active = isset($data['active']) ? (int)(bool)$data['active'] : 1;
+ 
++        // FIX: $schedule sebelumnya tidak pernah dibuat di create(),
++        // sehingga start/end/start_at/end_at selalu null dan durasi
++        // voting hilang saat interaksi dibuat. Pakai validator yang
++        // sama dengan update().
++        $schedule = self::parseAndValidateSchedule($data);
++
+         $stmt = $db->prepare("
+-            INSERT INTO interactions (id, owner_id, kind, title, description, slug, active, start, end, options, recommendation_enabled, created_at)
+-            VALUES (:id, :owner_id, :kind, :title, :description, :slug, :active, :start, :end, :options, :recommendation_enabled, :created_at)
++            INSERT INTO interactions (id, owner_id, kind, title, description, slug, active, start, end, start_at, end_at, options, recommendation_enabled, created_at)
++            VALUES (:id, :owner_id, :kind, :title, :description, :slug, :active, :start, :end, :start_at, :end_at, :options, :recommendation_enabled, :created_at)
+         ");
+         $stmt->execute([
+             ':id' => $id,
+diff --git a/server/src/routes/Router.php b/server/src/routes/Router.php
+index 632e82b..18ccef7 100644
+--- a/server/src/routes/Router.php
++++ b/server/src/routes/Router.php
+@@ -75,7 +75,12 @@ class Router {
+                     call_user_func_array($route['handler'], $params);
+                     return;
+                 } catch (Throwable $e) {
+-                    ApiResponse::error("Internal Server Error: " . $e->getMessage(), 500);
++                    // FIX: sebelumnya pesan exception internal (bisa berisi
++                    // detail DB / path file) dikirim ke client. Sekarang
++                    // hanya pesan generik yang dikirim; detailnya dicatat
++                    // di error log server untuk debugging.
++                    error_log('Forafa-App 500 ' . $route['method'] . ' ' . $route['pattern'] . ': ' . $e->getMessage());
++                    ApiResponse::error("Terjadi kesalahan internal pada server.", 500);
+                 }
+             }
+         }
+diff --git a/server/src/utils/JWT.php b/server/src/utils/JWT.php
+index df15b3b..ba9d25d 100644
+--- a/server/src/utils/JWT.php
++++ b/server/src/utils/JWT.php
+@@ -40,7 +40,11 @@ class JWT {
+         $payloadJson = self::base64UrlDecode($payloadEncoded);
+         $signature = self::base64UrlDecode($signatureEncoded);
+ 
+-        if (!$headerJson || !$payloadJson) {
++        // FIX: base64UrlDecode bisa mengembalikan false. Sebelumnya
++        // $signature=false diteruskan ke hash_equals() yang butuh
++        // string, sehingga token rusak memicu TypeError -> 500,
++        // bukan 401 seperti seharusnya.
++        if (!$headerJson || !$payloadJson || $signature === false) {
+             return null;
+         }
+ 

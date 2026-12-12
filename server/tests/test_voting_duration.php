@@ -38,6 +38,7 @@ $db->exec("
         start VARCHAR(30) NULL,
         end VARCHAR(30) NULL,
         options TEXT NOT NULL,
+        recommendation_enabled INTEGER NOT NULL DEFAULT 0,
         created_at DATETIME NOT NULL
     );
 ");

@@ -70,7 +70,14 @@ class EmailOtp
     /** Apakah SMTP sudah dikonfigurasi (username + App Password terisi)? */
     public static function isMailConfigured(array $config): bool
     {
-        return !empty($config['mail']['username']) && !empty($config['mail']['password']);
+        $user = (string)($config['mail']['username'] ?? '');
+        $pass = (string)($config['mail']['password'] ?? '');
+        // FIX: tolak nilai placeholder dari .env.example agar tidak
+        // dianggap terkonfigurasi.
+        if ($user === '' || $pass === '' || $pass === 'your_gmail_app_password_16_chars') {
+            return false;
+        }
+        return true;
     }
 
     private static function mailNotConfiguredMessage(): string

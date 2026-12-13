@@ -43,6 +43,11 @@ CREATE TABLE `users` (
   `email` VARCHAR(255) NOT NULL,
   `password_hash` VARCHAR(255) NOT NULL,
   `role` VARCHAR(20) NOT NULL DEFAULT 'User',
+  `warning_points` INT NOT NULL DEFAULT 0,
+  `warning_level` INT NOT NULL DEFAULT 0,
+  `account_status` VARCHAR(30) NOT NULL DEFAULT 'active',
+  `suspended_until` DATETIME NULL,
+  `last_violation_at` DATETIME NULL,
   `bio` VARCHAR(160) NULL,
   `avatar` TEXT NULL,
   `username_changed_at` DATETIME NULL,
@@ -52,7 +57,8 @@ CREATE TABLE `users` (
   UNIQUE KEY `uk_users_username` (`username`),
   UNIQUE KEY `uk_users_email` (`email`),
   CONSTRAINT `chk_users_role` CHECK (`role` IN ('Administrator', 'User')),
-  CONSTRAINT `chk_users_username_len` CHECK (CHAR_LENGTH(`username`) >= 3)
+  CONSTRAINT `chk_users_username_len` CHECK (CHAR_LENGTH(`username`) >= 3),
+  CONSTRAINT `chk_users_account_status` CHECK (`account_status` IN ('active', 'warned', 'restricted', 'suspended', 'banned'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
@@ -361,6 +367,58 @@ CREATE TABLE `policy_violations` (
   PRIMARY KEY (`id`),
   KEY `idx_pv_type` (`violation_type`),
   KEY `idx_pv_created` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------------------------
+-- 14. Table: user_violations (Riwayat Pelanggaran Pengguna & Aktor Publik)
+-- ------------------------------------------------------------------------------
+CREATE TABLE `user_violations` (
+  `id` VARCHAR(50) NOT NULL,
+  `user_id` VARCHAR(50) NULL,
+  `actor_key` VARCHAR(128) NOT NULL,
+  `violation_type` VARCHAR(60) NOT NULL,
+  `severity` VARCHAR(20) NOT NULL DEFAULT 'medium',
+  `points` INT NOT NULL DEFAULT 2,
+  `warning_level_at_event` INT NOT NULL DEFAULT 0,
+  `consequence_applied` VARCHAR(60) NOT NULL DEFAULT 'none',
+  `endpoint` VARCHAR(150) NULL,
+  `description` TEXT NOT NULL,
+  `issued_by` VARCHAR(50) NULL,
+  `is_resolved` TINYINT(1) NOT NULL DEFAULT 0,
+  `resolved_note` TEXT NULL,
+  `resolved_at` DATETIME NULL,
+  `expires_at` DATETIME NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_uv_user_id` (`user_id`),
+  KEY `idx_uv_actor_key` (`actor_key`),
+  KEY `idx_uv_resolved` (`is_resolved`),
+  KEY `idx_uv_created` (`created_at`),
+  CONSTRAINT `fk_uv_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_uv_issuer` FOREIGN KEY (`issued_by`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `chk_uv_severity` CHECK (`severity` IN ('low', 'medium', 'high', 'critical'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------------------------
+-- 15. Table: user_sanctions (Status Peringatan & Sanksi Aktif Per Pengguna/Aktor)
+-- ------------------------------------------------------------------------------
+CREATE TABLE `user_sanctions` (
+  `id` VARCHAR(50) NOT NULL,
+  `user_id` VARCHAR(50) NULL,
+  `actor_key` VARCHAR(128) NOT NULL,
+  `total_points` INT NOT NULL DEFAULT 0,
+  `warning_level` INT NOT NULL DEFAULT 0,
+  `sanction_status` VARCHAR(30) NOT NULL DEFAULT 'active',
+  `restricted_until` DATETIME NULL,
+  `suspended_until` DATETIME NULL,
+  `last_violation_at` DATETIME NULL,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_us_actor_key` (`actor_key`),
+  KEY `idx_us_user_id` (`user_id`),
+  KEY `idx_us_status` (`sanction_status`),
+  CONSTRAINT `fk_us_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `chk_us_status` CHECK (`sanction_status` IN ('active', 'warned', 'restricted', 'suspended', 'banned'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------

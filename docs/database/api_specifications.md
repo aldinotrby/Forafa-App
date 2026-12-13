@@ -574,3 +574,33 @@ Notifikasi privat per akun pengguna — mis. saat pembuat link membalas kiriman,
     "updated": 2
   }
   ```
+
+---
+
+## ⚠️ 9. Modul Sistem Peringatan Pengguna (`/api/v1/warnings`)
+
+Mencatat riwayat pelanggaran otomatis/manual, menghitung akumulasi poin dan tingkat peringatan (Level 0–4), serta menerapkan konsekuensi berjenjang:
+* **Level 0 (0–1 poin)**: `active` (catatan ringan).
+* **Level 1 (2–3 poin)**: `warned` — notifikasi peringatan tertulis dikirim ke pengguna.
+* **Level 2 (4–6 poin)**: `restricted` — pembatasan fitur (tidak dapat mengirim respon / membuat link interaksi) selama 15 menit.
+* **Level 3 (7–9 poin)**: `suspended` — penangguhan akun sementara 24 jam + seluruh session aktif dicabut.
+* **Level 4 (>=10 poin)**: `banned` — pemblokiran permanen + seluruh session dicabut dan login ditolak (`403 Forbidden`).
+
+### 9.1 Status Peringatan Akun Sendiri
+* **Method & URL**: `GET /api/v1/warnings/me`
+* **Akses**: Wajib Login (`Bearer Token`)
+
+### 9.2 Daftar Riwayat Pelanggaran Platform (Admin Only)
+* **Method & URL**: `GET /api/v1/warnings`
+* **Query Params**: `user_id`, `violation_type`, `is_resolved`, `skip`, `limit`
+
+### 9.3 Detail Peringatan Pengguna (Admin / Pemilik Akun)
+* **Method & URL**: `GET /api/v1/warnings/users/{id}`
+
+### 9.4 Catat Pelanggaran Manual (Admin Only)
+* **Method & URL**: `POST /api/v1/warnings`
+* **Request Body**: `{"user_id": "u2", "violation_type": "manual_admin_report", "severity": "high", "description": "Alasan pelanggaran..."}`
+
+### 9.5 Selesaikan / Pulihkan Pelanggaran (Admin Only)
+* **Method & URL**: `PATCH /api/v1/warnings/{id}/resolve`
+* **Request Body**: `{"resolved_note": "Banding diterima, sanksi diturunkan."}`

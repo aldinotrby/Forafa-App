@@ -8,6 +8,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../models/User.php';
 require_once __DIR__ . '/../models/Session.php';
 require_once __DIR__ . '/../models/GoogleAuth.php';
+require_once __DIR__ . '/../models/WarningSystem.php';
 require_once __DIR__ . '/../models/EmailOtp.php';
 require_once __DIR__ . '/../utils/JWT.php';
 require_once __DIR__ . '/../utils/Response.php';
@@ -144,6 +145,12 @@ class AuthController {
 
         $user = User::format($userRow);
 
+        // Enforce user warning sanctions (suspended / banned) before issuing login session
+        $sanctionBlock = WarningSystem::checkActorAccess($db, $user['id'], null, 'auth');
+        if ($sanctionBlock !== null) {
+            ApiResponse::error($sanctionBlock['message'], (int)$sanctionBlock['status_code']);
+        }
+
         $config = require __DIR__ . '/../config/config.php';
         $expireMinutes = (int)($config['session']['lifetime_minutes'] ?? $config['jwt']['expire_minutes'] ?? 1440);
         $idleMinutes = (int)($config['session']['idle_minutes'] ?? 120);
@@ -235,6 +242,10 @@ class AuthController {
             ]);
         } else {
             $user = User::format($userRow);
+            $sanctionBlock = WarningSystem::checkActorAccess($db, $user['id'], null, 'auth');
+            if ($sanctionBlock !== null) {
+                ApiResponse::error($sanctionBlock['message'], (int)$sanctionBlock['status_code']);
+            }
         }
 
         $config = require __DIR__ . '/../config/config.php';

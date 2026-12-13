@@ -9,6 +9,7 @@ require_once __DIR__ . '/../models/User.php';
 require_once __DIR__ . '/../models/EmailOtp.php';
 require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
+require_once __DIR__ . '/../middlewares/InputPolicyMiddleware.php';
 require_once __DIR__ . '/../config/database.php';
 
 class UserController {
@@ -57,6 +58,7 @@ class UserController {
         AuthMiddleware::requireAdmin();
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage(null, $input, '/users');
 
         $username = trim($input['username'] ?? '');
         $email = trim($input['email'] ?? '');
@@ -163,6 +165,7 @@ class UserController {
         $isAdmin = $currentUser['role'] === 'Administrator';
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage($db, $input, "/users/{$id}");
         $updateData = [];
 
         // Cooldown 7 hari untuk ganti username/email oleh pemilik akun sendiri.

@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../utils/Response.php';
+require_once __DIR__ . '/../models/WarningSystem.php';
 require_once __DIR__ . '/RateLimitMiddleware.php';
 
 class InputPolicyMiddleware {
@@ -106,6 +107,15 @@ class InputPolicyMiddleware {
                 ':reason' => $reason,
                 ':ip_hash' => hash('sha256', RateLimitMiddleware::getClientIp()),
                 ':created' => gmdate('Y-m-d H:i:s'),
+            ]);
+
+            // Record into User Warning System for cumulative warning & sanction tracking
+            $severity = ($violationType === 'ai_prohibited') ? 'high' : 'low';
+            WarningSystem::recordViolation($db, [
+                'violation_type' => $violationType,
+                'severity' => $severity,
+                'endpoint' => $endpoint,
+                'description' => $reason,
             ]);
         } catch (Throwable $e) {
             // Do not mask the primary validation error if logging fails
@@ -461,41 +471,114 @@ class InputPolicyMiddleware {
         }
 
         if (array_key_exists('options', $input)) {
-            if (!is_array($input['options'])) {
+            $optErr = self::validateOptionsArray($input['options'], $maxChoice, false);
+            if ($optErr !== null) {
+                return $optErr;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Validate branching voting question payload
+     */
+    public static function validateQuestionPayload(array $input, bool $isUpdate = false, ?PDO $db = null): ?array {
+        $aiViolation = self::checkAiProhibition($input, $db);
+        if ($aiViolation !== null) {
+            return $aiViolation;
+        }
+
+        $config = require __DIR__ . '/../config/config.php';
+        $rules = $config['input_validation'] ?? [];
+        $maxTitle = (int)($rules['max_title_length'] ?? 255);
+        $maxDesc = (int)($rules['max_description_length'] ?? 5000);
+        $maxChoice = (int)($rules['max_choice_length'] ?? 255);
+
+        if (!$isUpdate || array_key_exists('title', $input)) {
+            $title = self::normalizeWhitespace((string)($input['title'] ?? ''));
+            if (self::strLen($title) < 3 || self::strLen($title) > $maxTitle || self::containsHtmlOrScript($title)) {
                 return [
                     'status' => 422,
-                    'field' => 'options',
-                    'message' => "Parameter 'options' harus berupa array.",
-                ];
-            }
-            $seen = [];
-            foreach ($input['options'] as $opt) {
-                if (!is_string($opt) || trim($opt) === '' || self::strLen(trim($opt)) > $maxChoice || self::containsHtmlOrScript($opt)) {
-                    return [
-                        'status' => 422,
-                        'field' => 'options',
-                        'message' => "Setiap opsi pilihan harus berupa teks valid (1-{$maxChoice} karakter) tanpa HTML.",
-                    ];
-                }
-                $key = strtolower(trim($opt));
-                if (isset($seen[$key])) {
-                    return [
-                        'status' => 422,
-                        'field' => 'options',
-                        'message' => "Opsi pilihan tidak boleh duplikat ('{$opt}').",
-                    ];
-                }
-                $seen[$key] = true;
-            }
-            if (!empty($input['options']) && count($input['options']) < 2) {
-                return [
-                    'status' => 422,
-                    'field' => 'options',
-                    'message' => "Jika opsi pilihan diisi, minimal harus terdapat 2 pilihan berbeda.",
+                    'field' => 'title',
+                    'message' => "Judul pertanyaan wajib 3-{$maxTitle} karakter dan tidak boleh mengandung HTML/skrip.",
                 ];
             }
         }
 
+        if (array_key_exists('description', $input) && $input['description'] !== null) {
+            $desc = (string)$input['description'];
+            if (self::strLen($desc) > $maxDesc || self::containsHtmlOrScript($desc)) {
+                return [
+                    'status' => 422,
+                    'field' => 'description',
+                    'message' => "Deskripsi pertanyaan maksimal {$maxDesc} karakter dan tidak boleh mengandung HTML/skrip.",
+                ];
+            }
+        }
+
+        if (!$isUpdate || array_key_exists('options', $input)) {
+            $optErr = self::validateOptionsArray($input['options'] ?? null, $maxChoice, true);
+            if ($optErr !== null) {
+                return $optErr;
+            }
+        }
+
+        if (array_key_exists('sort_order', $input) && (int)$input['sort_order'] < 1) {
+            return [
+                'status' => 422,
+                'field' => 'sort_order',
+                'message' => "Urutan pertanyaan ('sort_order') minimal bernilai 1.",
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * Shared validator for candidate/choice option arrays
+     */
+    private static function validateOptionsArray(mixed $options, int $maxChoice, bool $required): ?array {
+        if (!is_array($options)) {
+            return [
+                'status' => 422,
+                'field' => 'options',
+                'message' => "Parameter 'options' harus berupa array.",
+            ];
+        }
+        if ($required && empty($options)) {
+            return [
+                'status' => 422,
+                'field' => 'options',
+                'message' => "Daftar opsi pilihan kandidat wajib diisi dan tidak boleh kosong.",
+            ];
+        }
+        $seen = [];
+        foreach ($options as $opt) {
+            if (!is_string($opt) || trim($opt) === '' || self::strLen(trim($opt)) > $maxChoice || self::containsHtmlOrScript($opt)) {
+                return [
+                    'status' => 422,
+                    'field' => 'options',
+                    'message' => "Setiap opsi pilihan harus berupa teks valid (1-{$maxChoice} karakter) tanpa HTML.",
+                ];
+            }
+            $key = strtolower(trim($opt));
+            if (isset($seen[$key])) {
+                return [
+                    'status' => 422,
+                    'field' => 'options',
+                    'message' => "Opsi pilihan tidak boleh duplikat ('{$opt}').",
+                ];
+            }
+            $seen[$key] = true;
+        }
+        if (!empty($options) && count($options) < 2) {
+            return [
+                'status' => 422,
+                'field' => 'options',
+                'message' => "Minimal harus terdapat 2 pilihan berbeda.",
+            ];
+        }
         return null;
     }
 
@@ -549,6 +632,15 @@ class InputPolicyMiddleware {
 
     public static function enforceInteractionPayload(PDO $db, array $input, bool $isUpdate, string $endpoint): void {
         $err = self::validateInteractionPayload($input, $isUpdate, $db);
+        if ($err !== null) {
+            $vType = ($err['status'] === 403) ? 'ai_prohibited' : 'invalid_input';
+            self::logViolation($db, $vType, $endpoint, $err['field'] ?? null, $err['message']);
+            ApiResponse::error($err['message'], (int)$err['status']);
+        }
+    }
+
+    public static function enforceQuestionPayload(PDO $db, array $input, bool $isUpdate, string $endpoint): void {
+        $err = self::validateQuestionPayload($input, $isUpdate, $db);
         if ($err !== null) {
             $vType = ($err['status'] === 403) ? 'ai_prohibited' : 'invalid_input';
             self::logViolation($db, $vType, $endpoint, $err['field'] ?? null, $err['message']);

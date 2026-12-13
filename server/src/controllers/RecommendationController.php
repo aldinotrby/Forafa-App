@@ -13,6 +13,7 @@ require_once __DIR__ . '/../models/Recommendation.php';
 require_once __DIR__ . '/../models/Response.php';
 require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
+require_once __DIR__ . '/../middlewares/InputPolicyMiddleware.php';
 require_once __DIR__ . '/../config/database.php';
 
 class RecommendationController {
@@ -106,6 +107,7 @@ class RecommendationController {
         }
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage($db, $input, "/interactions/{$interactionId}/recommendation/rules");
 
         $questions = VotingQuestion::getByInteraction($db, $interactionId, true);
         $questionsById = [];
@@ -140,6 +142,7 @@ class RecommendationController {
         }
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage($db, $input, "/interactions/{$interactionId}/recommendation/rules/{$ruleId}");
 
         // Bila target/kondisi/kandidat diubah, validasi ulang terhadap state gabungan
         $questions = VotingQuestion::getByInteraction($db, $interactionId, true);

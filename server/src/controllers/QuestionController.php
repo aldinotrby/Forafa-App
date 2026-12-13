@@ -60,17 +60,7 @@ class QuestionController {
         }
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
-        InputPolicyMiddleware::enforceNoAiUsage($db, $input, "/interactions/{$interactionId}/questions");
-
-        $title = trim($input['title'] ?? '');
-        if (empty($title)) {
-            ApiResponse::error("Judul pertanyaan wajib diisi.", 422);
-        }
-
-        $options = $input['options'] ?? [];
-        if (empty($options) || !is_array($options)) {
-            ApiResponse::error("Daftar opsi pilihan kandidat wajib berupa array dan tidak boleh kosong.", 422);
-        }
+        InputPolicyMiddleware::enforceQuestionPayload($db, $input, false, "/interactions/{$interactionId}/questions");
 
         $question = VotingQuestion::create($db, $interactionId, $input);
         ApiResponse::json($question, 201);
@@ -110,7 +100,7 @@ class QuestionController {
         }
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
-        InputPolicyMiddleware::enforceNoAiUsage($db, $input, "/interactions/{$interactionId}/questions/{$questionId}");
+        InputPolicyMiddleware::enforceQuestionPayload($db, $input, true, "/interactions/{$interactionId}/questions/{$questionId}");
         $updated = VotingQuestion::update($db, $questionId, $input);
 
         ApiResponse::json($updated, 200);

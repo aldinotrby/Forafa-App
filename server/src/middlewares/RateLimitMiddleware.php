@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../models/WarningSystem.php';
 require_once __DIR__ . '/../utils/Response.php';
 
 class RateLimitMiddleware {
@@ -84,6 +85,14 @@ class RateLimitMiddleware {
             header("X-RateLimit-Reset: {$resetAt}");
 
             if ($hits > $maxRequests) {
+                try {
+                    WarningSystem::recordViolation($db, [
+                        'violation_type' => 'spam_rate_limit',
+                        'severity' => 'medium',
+                        'endpoint' => $action,
+                        'description' => "Melebihi batas rate limit ({$hits}/{$maxRequests}) pada aksi '{$action}'.",
+                    ]);
+                } catch (Throwable $e) {}
                 $retryAfter = max(1, $resetAt - $now);
                 header("Retry-After: {$retryAfter}");
                 ApiResponse::error("Terlalu banyak permintaan (Rate limit terlampaui). Silakan coba lagi dalam {$retryAfter} detik.", 429);

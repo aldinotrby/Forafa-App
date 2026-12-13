@@ -12,10 +12,13 @@ require_once __DIR__ . '/../models/Response.php';
 require_once __DIR__ . '/../models/VotingQuestion.php';
 require_once __DIR__ . '/../models/GoogleAuth.php';
 require_once __DIR__ . '/../models/Participant.php';
+require_once __DIR__ . '/../models/IdentityResolver.php';
+require_once __DIR__ . '/../models/WarningSystem.php';
 require_once __DIR__ . '/../models/Recommendation.php';
 require_once __DIR__ . '/../models/Session.php';
 require_once __DIR__ . '/../middlewares/RateLimitMiddleware.php';
 require_once __DIR__ . '/../middlewares/SpamProtectionMiddleware.php';
+require_once __DIR__ . '/../middlewares/InputPolicyMiddleware.php';
 require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
 require_once __DIR__ . '/../utils/JWT.php';
 require_once __DIR__ . '/../utils/Response.php';
@@ -61,10 +64,29 @@ class PublicController {
         }
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        $authUser = AuthMiddleware::getOptionalUser();
+
+        // Enforce active user/actor sanctions (Level 2 Restricted, Level 3 Suspended, Level 4 Banned)
+        $sanctionBlock = WarningSystem::checkActorAccess(
+            $db,
+            $authUser['id'] ?? null,
+            WarningSystem::buildActorKey($authUser['id'] ?? null),
+            'submit'
+        );
+        if ($sanctionBlock !== null) {
+            ApiResponse::error($sanctionBlock['message'], (int)$sanctionBlock['status_code']);
+        }
 
         // 0. Validasi Anti-Manipulasi Waktu dari Frontend & Periode Waktu Server
         $tamperError = Interaction::detectClientTimeManipulation($input, $slug);
         if ($tamperError !== null) {
+            WarningSystem::recordViolation($db, [
+                'user_id' => $authUser['id'] ?? null,
+                'violation_type' => 'time_manipulation',
+                'severity' => 'high',
+                'endpoint' => "/public/{$slug}/submit",
+                'description' => $tamperError,
+            ]);
             ApiResponse::error($tamperError, 403);
         }
 

@@ -16,10 +16,18 @@
 -- Table Cleanup
 -- ------------------------------------------------------------------------------
 SET FOREIGN_KEY_CHECKS = 0;
+<<<<<<< HEAD
 DROP TABLE IF EXISTS `policy_violations`;
 DROP TABLE IF EXISTS `platform_policies`;
 DROP TABLE IF EXISTS `identity_review_cases`;
 DROP TABLE IF EXISTS `email_otps`;
+=======
+DROP TABLE IF EXISTS `user_sanctions`;
+DROP TABLE IF EXISTS `user_violations`;
+DROP TABLE IF EXISTS `policy_violations`;
+DROP TABLE IF EXISTS `platform_policies`;
+DROP TABLE IF EXISTS `identity_review_cases`;
+>>>>>>> 2d81176 (feat(server): tambah larangan AI dan sistem peringatan pengguna)
 DROP TABLE IF EXISTS `recommendation_results`;
 DROP TABLE IF EXISTS `recommendation_rules`;
 DROP TABLE IF EXISTS `notifications`;
@@ -43,6 +51,11 @@ CREATE TABLE `users` (
   `email` VARCHAR(255) NOT NULL,
   `password_hash` VARCHAR(255) NOT NULL,
   `role` VARCHAR(20) NOT NULL DEFAULT 'User',
+  `warning_points` INT NOT NULL DEFAULT 0,
+  `warning_level` INT NOT NULL DEFAULT 0,
+  `account_status` VARCHAR(30) NOT NULL DEFAULT 'active',
+  `suspended_until` DATETIME NULL,
+  `last_violation_at` DATETIME NULL,
   `bio` VARCHAR(160) NULL,
   `avatar` TEXT NULL,
   `username_changed_at` DATETIME NULL,
@@ -52,7 +65,8 @@ CREATE TABLE `users` (
   UNIQUE KEY `uk_users_username` (`username`),
   UNIQUE KEY `uk_users_email` (`email`),
   CONSTRAINT `chk_users_role` CHECK (`role` IN ('Administrator', 'User')),
-  CONSTRAINT `chk_users_username_len` CHECK (CHAR_LENGTH(`username`) >= 3)
+  CONSTRAINT `chk_users_username_len` CHECK (CHAR_LENGTH(`username`) >= 3),
+  CONSTRAINT `chk_users_account_status` CHECK (`account_status` IN ('active', 'warned', 'restricted', 'suspended', 'banned'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------

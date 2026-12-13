@@ -144,6 +144,25 @@ return [
         'max_title_length' => (int)env('INPUT_MAX_TITLE_LENGTH', 255),
         'max_description_length' => (int)env('INPUT_MAX_DESCRIPTION_LENGTH', 5000),
     ],
+    'warning_policy' => [
+        'enabled' => (bool)env('WARNING_SYSTEM_ENABLED', true),
+        'severity_points' => [
+            'low' => 1,
+            'medium' => 2,
+            'high' => 3,
+            'critical' => 5,
+        ],
+        // Ambang batas poin kumulatif -> Tingkat Peringatan (0..4)
+        'thresholds' => [
+            'level_1_warned' => (int)env('WARNING_LEVEL_1_POINTS', 2),      // Notifikasi peringatan
+            'level_2_restricted' => (int)env('WARNING_LEVEL_2_POINTS', 4),  // Cooldown pembatasan fitur
+            'level_3_suspended' => (int)env('WARNING_LEVEL_3_POINTS', 7),   // Penangguhan sementara
+            'level_4_banned' => (int)env('WARNING_LEVEL_4_POINTS', 10),     // Pemblokiran permanen
+        ],
+        'cooldown_minutes' => (int)env('WARNING_COOLDOWN_MINUTES', 15),
+        'suspend_hours' => (int)env('WARNING_SUSPEND_HOURS', 24),
+        'violation_expiry_days' => (int)env('WARNING_VIOLATION_EXPIRY_DAYS', 30),
+    ],
     'cors' => [
         'origins' => array_filter(array_map('trim', explode(',', env('CORS_ALLOWED_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000')))),
     ],

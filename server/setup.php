@@ -101,6 +101,13 @@ try {
     output(" - notifications", $isCli);
     output(" - recommendation_rules", $isCli);
     output(" - recommendation_results", $isCli);
+    output(" - rate_limits", $isCli);
+    output(" - interaction_participants", $isCli);
+    output(" - identity_review_cases", $isCli);
+    output(" - platform_policies", $isCli);
+    output(" - policy_violations", $isCli);
+    output(" - user_violations", $isCli);
+    output(" - user_sanctions", $isCli);
     output("", $isCli);
     output("Akun bawaan yang tersedia:", $isCli);
     output(" - Administrator : admin / admin12345 (admin@forafa.app)", $isCli);

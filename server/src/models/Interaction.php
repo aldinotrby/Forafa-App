@@ -12,14 +12,19 @@ require_once __DIR__ . '/../config/config.php';
 
 class Interaction {
     /**
-     * Ensure duration columns (start_at, end_at) exist on interactions table
+     * Ensure duration & recommendation columns exist on interactions table
      */
     public static function ensureTablesExist(PDO $db): void {
         $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
 
         if ($driver === 'sqlite') {
             $cols = $db->query("PRAGMA table_info(interactions)")->fetchAll(PDO::FETCH_COLUMN, 1);
-            foreach (['start_at' => 'DATETIME NULL', 'end_at' => 'DATETIME NULL'] as $col => $def) {
+            $sqliteCols = [
+                'start_at' => 'DATETIME NULL',
+                'end_at' => 'DATETIME NULL',
+                'recommendation_enabled' => 'INTEGER NOT NULL DEFAULT 0',
+            ];
+            foreach ($sqliteCols as $col => $def) {
                 if (!in_array($col, $cols, true)) {
                     try {
                         $db->exec("ALTER TABLE interactions ADD COLUMN {$col} {$def}");
@@ -30,6 +35,7 @@ class Interaction {
             foreach ([
                 'start_at' => "DATETIME NULL AFTER `start`",
                 'end_at' => "DATETIME NULL AFTER `end`",
+                'recommendation_enabled' => "TINYINT(1) NOT NULL DEFAULT 0 AFTER `options`",
             ] as $col => $def) {
                 try {
                     $check = $db->query("SHOW COLUMNS FROM `interactions` LIKE '{$col}'")->fetch();
@@ -416,18 +422,14 @@ class Interaction {
      * database.sql; helper ini menambalnya pada DB lama tanpa setup ulang.
      */
     private static function ensureRecommendationColumn(PDO $db): void {
-        try {
-            $has = $db->query("SHOW COLUMNS FROM `interactions` LIKE 'recommendation_enabled'")->fetch();
-            if (!$has) {
-                $db->exec("ALTER TABLE `interactions` ADD COLUMN `recommendation_enabled` TINYINT(1) NOT NULL DEFAULT 0 AFTER `options`");
-            }
-        } catch (Throwable $e) {
-            // Biarkan INSERT/UPDATE yang memutuskan; setup.php adalah jalan utama.
-        }
+        self::ensureTablesExist($db);
     }
 
     public static function create(PDO $db, array $data, string $ownerId, ?string $customId = null): array {
-        self::ensureRecommendationColumn($db);
+        self::ensureTablesExist($db);
+
+        $schedule = self::parseAndValidateSchedule($data);
+
         $id = $customId ?? ('i_' . bin2hex(random_bytes(4)));
         $baseSlug = !empty($data['slug']) ? Slug::create($data['slug']) : Slug::create($data['title']);
         $finalSlug = Slug::makeUnique($db, $baseSlug);

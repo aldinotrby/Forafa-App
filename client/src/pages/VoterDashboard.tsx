@@ -129,12 +129,13 @@ export default function VoterDashboard() {
         setServerResponses(rows)
         return
       }
-      let hasToken = false
-      try {
-        hasToken = Boolean(sessionStorage.getItem('fa_token'))
-      } catch {
-        hasToken = false
-      }
+      const hasToken = (() => {
+        try {
+          return Boolean(sessionStorage.getItem('fa_token'))
+        } catch {
+          return false
+        }
+      })()
       if (!hasToken) {
         timer = setTimeout(async () => {
           if (cancelled) return

@@ -146,7 +146,7 @@ export async function uploadMedia(
  * Delete media dari Cloudinary (memerlukan auth token)
  * Untuk MVP, cukup hapus dari state lokal
  */
-export async function deleteMedia(publicId: string): Promise<boolean> {
+export async function deleteMedia(_publicId: string): Promise<boolean> {
   // Implementasi delete memerlukan server-side auth
   // Untuk sekarang, hanya hapus dari lokal
   return true

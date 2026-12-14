@@ -41,13 +41,17 @@ jobs:
         working-directory: client
         run: npm ci || npm install
 
+      - name: Lint Client Code (ESLint)
+        working-directory: client
+        run: npm run lint
+
       - name: TypeScript Type Checking
         working-directory: client
         run: npx tsc --noEmit
 
-      - name: Run Client Unit Tests (Vitest)
+      - name: Run Client Unit Tests with Coverage (Vitest)
         working-directory: client
-        run: npm test
+        run: npm run test:coverage
 
       - name: Build Production Bundle (Vite)
         working-directory: client

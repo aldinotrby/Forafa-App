@@ -98,13 +98,16 @@ function VerificationGate({ slug, kind, onVerified }: {
     if (!googleConfigured) return
     let cleanup: (() => void) | undefined
     let cancelled = false
-    initGoogleSignIn(({ profile, error: err }) => {
+    initGoogleSignIn(({ profile, credential, error: err }) => {
       if (err) setError(err)
       else if (profile) {
         onVerified({
           method: 'google',
           key: `google:${profile.googleId}`,
           label: profile.email,
+          // ID token diteruskan untuk verification.id_token saat submit;
+          // hanya hidup di sessionStorage (lihat otpService).
+          idToken: credential,
           verifiedAt: new Date().toISOString(),
           slug,
         })
@@ -201,6 +204,12 @@ export default function Public({ slug }: { slug: string }) {
   const [view, setView] = useState<MultiView>('page')
   const [step, setStep] = useState(0)
   const [warn, setWarn] = useState('')
+  /** Pengiriman sedang berjalan (menunggu respons server). */
+  const [sending, setSending] = useState(false)
+  /** Galat kirim terakhir dari server — ditampilkan, tidak senyap. */
+  const [sendError, setSendError] = useState<{ status?: number; message: string } | null>(null)
+  /** Setelah verifikasi ulang dari galat kirim, kembali ke konfirmasi. */
+  const [returnToConfirm, setReturnToConfirm] = useState(false)
 
   const today = new Date().toISOString().slice(0, 10)
   // Voting & saran kritik juga tertutup bila sudah lewat 3 hari sejak link
@@ -236,9 +245,14 @@ export default function Public({ slug }: { slug: string }) {
     // Hanya voting yang dibatasi satu kiriman per identitas.
     if (it?.kind === 'vote' && responses.some((r) => r.iid === it.id && r.voterKey === v.key)) {
       setPhase('sudah')
+    } else if (returnToConfirm) {
+      // Verifikasi ulang dari galat kirim: jawaban masih di state,
+      // langsung kembali ke konfirmasi untuk kirim ulang.
+      setPhase('konfirmasi')
     } else {
       setPhase('isi')
     }
+    setReturnToConfirm(false)
   }
 
   const changeVerification = () => {
@@ -291,18 +305,45 @@ export default function Public({ slug }: { slug: string }) {
     setStep((s) => Math.min(s + 1, qs.length - 1))
   }
 
-  /** Mengirim jawaban setelah pengguna menekan "Ya, kirim jawaban" di tahap konfirmasi. */
-  const send = () => {
-    if (!it) return
+  /**
+   * Mengirim jawaban setelah pengguna menekan "Ya, kirim jawaban" di
+   * tahap konfirmasi. Fase 'terkirim' hanya dicapai setelah server
+   * menerima kiriman; penolakan server (401/409/422/jaringan) tampil
+   * sebagai galat di tahap konfirmasi supaya pengisi bisa mencoba
+   * lagi atau verifikasi ulang tanpa kehilangan jawabannya.
+   */
+  const send = async () => {
+    if (!it || sending) return
     const sender = isAnon ? { anonymous: true as const } : { name: name.trim(), anonymous: false as const }
     const voterInfo = voter
       ? { voterKey: voter.key, verifiedVia: voter.method, verificationLabel: voter.label }
       : {}
-    if (multi) submit({ iid: it.id, choice: multiSummary(qs, answers), choices: { ...answers }, ...sender, ...voterInfo })
-    else if (it.kind === 'vote') submit({ iid: it.id, choice, ...sender, ...voterInfo })
-    else if (it.kind === 'feedback') submit({ iid: it.id, message: topic ? `[${topic}] ${msg}` : msg, ...sender, ...voterInfo })
-    else submit({ iid: it.id, message: msg, anonymous: true, ...voterInfo })
-    setPhase('terkirim')
+    const payload = multi
+      ? { iid: it.id, choice: multiSummary(qs, answers), choices: { ...answers }, ...sender, ...voterInfo }
+      : it.kind === 'vote'
+        ? { iid: it.id, choice, ...sender, ...voterInfo }
+        : it.kind === 'feedback'
+          ? { iid: it.id, message: topic ? `[${topic}] ${msg}` : msg, ...sender, ...voterInfo }
+          : { iid: it.id, message: msg, anonymous: true as const, ...voterInfo }
+    setSending(true)
+    setSendError(null)
+    try {
+      const result = await submit(payload, { idToken: voter?.idToken })
+      if (result.ok) {
+        setPhase('terkirim')
+      } else {
+        setSendError({ status: result.status, message: result.message })
+      }
+    } finally {
+      setSending(false)
+    }
+  }
+
+  /** Verifikasi ulang setelah token kedaluwarsa — jawaban tetap tersimpan di state. */
+  const reverify = () => {
+    setSendError(null)
+    setReturnToConfirm(true)
+    changeVerification()
   }
 
   const reset = () => {
@@ -316,6 +357,7 @@ export default function Public({ slug }: { slug: string }) {
     setStep(0)
     setView('page')
     setWarn('')
+    setSendError(null)
   }
 
   const m = it && KIND[it.kind]
@@ -462,9 +504,25 @@ export default function Public({ slug }: { slug: string }) {
                   <p className={`rounded-lg px-3 py-2 text-xs leading-relaxed ${isAnon ? 'bg-anon-soft text-anon' : 'bg-brand-soft text-brand'}`} role="status">
                     Status identitas: {identityStatus}
                   </p>
+                  {sendError && (
+                    <div role="alert" className="space-y-2 rounded-lg bg-red-50 px-3 py-2.5 text-sm text-red-700">
+                      <p className="font-medium">Kiriman belum tercatat: {sendError.message}</p>
+                      {(sendError.status === 401 || sendError.status === 422) && (
+                        <p className="text-xs leading-relaxed">
+                          Sesi verifikasi Google Anda mungkin sudah kedaluwarsa. Verifikasi ulang untuk mendapatkan token baru — jawaban Anda tidak hilang.
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <div className="flex flex-col gap-2 sm:flex-row">
-                    <Btn variant="ghost" className="flex-1 py-2.5" onClick={() => setPhase('isi')}>← Kembali, periksa lagi</Btn>
-                    <Btn className={`flex-1 py-2.5 ${m!.bg} hover:opacity-90`} onClick={send}>Ya, kirim jawaban</Btn>
+                    <Btn variant="ghost" className="flex-1 py-2.5" onClick={() => setPhase('isi')} disabled={sending}>← Kembali, periksa lagi</Btn>
+                    {sendError && (sendError.status === 401 || sendError.status === 422) ? (
+                      <Btn className={`flex-1 py-2.5 ${m!.bg} hover:opacity-90`} onClick={reverify} disabled={sending}>Verifikasi ulang dengan Google</Btn>
+                    ) : (
+                      <Btn className={`flex-1 py-2.5 ${m!.bg} hover:opacity-90`} onClick={send} disabled={sending}>
+                        {sending ? 'Mengirim…' : sendError ? 'Coba kirim lagi' : 'Ya, kirim jawaban'}
+                      </Btn>
+                    )}
                   </div>
                 </div>
               ) : (

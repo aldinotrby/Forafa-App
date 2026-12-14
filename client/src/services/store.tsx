@@ -168,7 +168,20 @@ interface Store {
   addInteraction: (i: Omit<Interaction, 'id' | 'ownerId' | 'slug' | 'createdAt'>, ownerIdOverride?: string) => Interaction
   updateInteraction: (id: string, patch: Partial<Interaction>) => void
   removeInteraction: (id: string) => void
-  submit: (r: Omit<Response, 'id' | 'at' | 'status'>) => void
+  /**
+   * Kirim jawaban publik ke backend dan tunggu hasilnya. Layar
+   * "terkirim" hanya boleh tampil bila `ok` — kegagalan (401 token
+   * Google kedaluwarsa, 409 sudah voting, 422 verifikasi wajib,
+   * jaringan putus) dikembalikan sebagai pesan untuk ditampilkan ke
+   * pengisi, dan salinan lokal optimistis dibatalkan. `idToken`
+   * adalah ID token Google sesi ini, dikirim sebagai
+   * `verification.id_token` (kontrak backend pasca PR #51) dan tidak
+   * pernah disimpan ke localStorage.
+   */
+  submit: (
+    r: Omit<Response, 'id' | 'at' | 'status'>,
+    opts?: { idToken?: string },
+  ) => Promise<{ ok: true } | { ok: false; status?: number; message: string }>
   patchResponse: (id: string, patch: Partial<Response>) => void
   removeResponse: (id: string) => void
 }
@@ -921,25 +934,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Asynchronously delete in backend
         apiCall(`/interactions/${id}`, { method: 'DELETE' })
       },
-      submit: (r) => {
+      submit: async (r, opts) => {
         const n: Response = { ...r, id: uid(), status: 'Baru', at: new Date().toISOString() }
         setResponses((p) => [n, ...p])
 
-        // Asynchronously submit through backend public portal
         const targetInter = interactions.find((it) => it.id === r.iid)
-        if (targetInter?.slug) {
-          apiCall(`/public/${targetInter.slug}/submit`, {
-            method: 'POST',
-            body: JSON.stringify({
-              name: r.name,
-              choice: r.choice,
-              choices: r.choices,
-              message: r.message,
-              verification: r.voterKey
-                ? { type: r.verifiedVia, identifier: r.voterKey }
-                : undefined,
-            }),
-          })
+        if (!targetInter?.slug) {
+          return { ok: true }
+        }
+        // Kontrak backend pasca PR #51: identitas Google hanya diterima
+        // dari verification.id_token yang diverifikasi server (atau sesi
+        // Bearer); voterKey mentah tidak lagi dipercaya. Respons WAJIB
+        // diperiksa — sebelumnya diabaikan, sehingga penolakan server
+        // (422/409) tampil ke pengisi sebagai "terkirim" dan datanya
+        // hilang tanpa jejak.
+        const res = await apiCall(`/public/${targetInter.slug}/submit`, {
+          method: 'POST',
+          body: JSON.stringify({
+            name: r.name,
+            choice: r.choice,
+            choices: r.choices,
+            message: r.message,
+            is_anonymous: r.anonymous ?? false,
+            verification: opts?.idToken
+              ? { type: 'google', id_token: opts.idToken }
+              : undefined,
+          }),
+        })
+        if (res?.ok) return { ok: true }
+        // Server menolak / tidak terjangkau: batalkan salinan lokal
+        // optimistis supaya UI tidak mengklaim kiriman tercatat.
+        setResponses((p) => p.filter((x) => x.id !== n.id))
+        if (!res) {
+          return {
+            ok: false,
+            message: 'Server tidak terjangkau. Periksa koneksi internet Anda, lalu coba kirim lagi.',
+          }
+        }
+        const data = await res.json().catch(() => null)
+        const detail = typeof data?.detail === 'string' && data.detail ? data.detail : null
+        return {
+          ok: false,
+          status: res.status,
+          message: detail ?? `Server menolak kiriman (HTTP ${res.status}). Coba lagi beberapa saat.`,
         }
       },
       patchResponse: (id, patch) => {

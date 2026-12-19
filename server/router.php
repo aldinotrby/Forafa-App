@@ -6,17 +6,21 @@
 
 declare(strict_types=1);
 
-$uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$uri = urldecode((string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH));
+
+// Jangan pernah layani skrip setup/seed, kredensial, skema, dan tes
+// lewat HTTP. setup.php menghapus semua tabel sebelum membuat ulang
+// skema, jadi akses publik ke sana berbahaya di produksi. Setup lokal
+// tetap bisa dijalankan dari terminal: php setup.php
+$blockedPaths = ['/setup.php', '/seed.php', '/.env', '/.env.example', '/database.sql'];
+if (in_array($uri, $blockedPaths, true) || str_starts_with($uri, '/tests/')) {
+    http_response_code(404);
+    exit;
+}
 
 // Serve existing static files directly
 if ($uri !== '/' && file_exists(__DIR__ . $uri) && !is_dir(__DIR__ . $uri)) {
     return false;
-}
-
-// Route setup.php if accessed directly
-if ($uri === '/setup.php') {
-    require __DIR__ . '/setup.php';
-    exit;
 }
 
 // Route all other requests through index.php

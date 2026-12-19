@@ -53,12 +53,14 @@ export function Btn({ variant = 'primary', className = '', ...p }: React.ButtonH
 
 export const inputCls = 'w-full rounded-lg border border-line bg-white px-3 py-2 text-sm placeholder:text-mute/70 focus:border-brand focus:outline-none'
 
-export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+export function Field({ label, children, hint, error }: { label: string; children: ReactNode; hint?: string; error?: string | null }) {
   return (
     <label className="block space-y-1.5">
       <span className="text-xs font-semibold uppercase tracking-wider text-mute">{label}</span>
       {children}
-      {hint && <span className="block text-xs text-mute">{hint}</span>}
+      {error
+        ? <span role="alert" className="block text-xs font-medium text-red-600">{error}</span>
+        : hint && <span className="block text-xs text-mute">{hint}</span>}
     </label>
   )
 }

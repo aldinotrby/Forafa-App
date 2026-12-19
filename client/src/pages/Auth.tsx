@@ -3,6 +3,7 @@ import { useStore } from '../services/store'
 import { initGoogleSignIn, isGoogleConfigured } from '../services/googleAuth'
 import { requestEmailOtp, verifyEmailOtp } from '../services/emailOtpService'
 import { checkPasswordRequirements, PASSWORD_REQUIREMENTS_MESSAGE } from '../services/passwordStrength'
+import { EMAIL_MAX, USERNAME_MAX, validateEmail, validateLoginId, validateUsername } from '../services/authValidation'
 import { Btn, Field, Logo, PasswordInput, PasswordStrengthMeter, fmtDate, inputCls } from '../components/ui'
 
 function GoogleIcon() {
@@ -31,6 +32,10 @@ export default function Auth() {
   const [otpBusy, setOtpBusy] = useState(false)
   /** Tampilkan password sebagai teks di form daftar (tombol mata). */
   const [showPassword, setShowPassword] = useState(false)
+  /** Kolom yang sudah disentuh (blur/submit): error inline hanya tampil untuk kolom ini. */
+  const [touched, setTouched] = useState<Record<string, boolean>>({})
+  const touch = (k: string) => setTouched((p) => ({ ...p, [k]: true }))
+  const fieldError = (k: string, msg: string | null) => (touched[k] ? msg : null)
   const [expiresAt, setExpiresAt] = useState(0)
   const [resendAt, setResendAt] = useState(0)
   const [now, setNow] = useState(() => Date.now())
@@ -70,6 +75,8 @@ export default function Auth() {
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     if (mode === 'login') {
+      touch('id')
+      if (validateLoginId(f.id)) return
       setErr(login(f.id, f.password))
       return
     }
@@ -84,14 +91,10 @@ export default function Auth() {
   const sendOtp = async () => {
     setErr(null)
     setOtpErr(null)
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email)) {
-      setErr('Format email tidak valid.')
-      return
-    }
-    if (!/^[a-z0-9_]{3,20}$/i.test(f.username)) {
-      setErr('Username 3-20 karakter: huruf, angka, underscore.')
-      return
-    }
+    // Validasi per-field: tandai tersentuh agar error inline tampil di
+    // bawah kolom yang salah, bukan hanya banner setelah submit.
+    setTouched((p) => ({ ...p, username: true, email: true }))
+    if (validateUsername(f.username) || validateEmail(f.email)) return
     if (!checkPasswordRequirements(f.password).valid) {
       setErr(PASSWORD_REQUIREMENTS_MESSAGE)
       return
@@ -223,16 +226,20 @@ export default function Auth() {
           ) : (
             <>
               {mode === 'login' ? (
-                <Field label="Email atau username">
-                  <input className={inputCls} value={f.id} onChange={(e) => set('id', e.target.value)} placeholder="forafa" required />
+                <Field label="Email atau username" error={fieldError('id', validateLoginId(f.id))}>
+                  <input className={inputCls} value={f.id} onChange={(e) => set('id', e.target.value)} onBlur={() => touch('id')} placeholder="forafa" autoComplete="username" required />
                 </Field>
               ) : (
                 <>
-                  <Field label="Username">
-                    <input className={inputCls} value={f.username} onChange={(e) => set('username', e.target.value)} placeholder="rina_mekar" required />
+                  <Field
+                    label="Username"
+                    hint={`${f.username.length}/${USERNAME_MAX} karakter — huruf, angka, underscore.`}
+                    error={fieldError('username', validateUsername(f.username))}
+                  >
+                    <input className={inputCls} value={f.username} onChange={(e) => set('username', e.target.value)} onBlur={() => touch('username')} placeholder="rina_mekar" autoComplete="username" maxLength={USERNAME_MAX} required />
                   </Field>
-                  <Field label="Email">
-                    <input type="email" className={inputCls} value={f.email} onChange={(e) => set('email', e.target.value)} placeholder="nama@email.com" required />
+                  <Field label="Email" error={fieldError('email', validateEmail(f.email))}>
+                    <input type="email" className={inputCls} value={f.email} onChange={(e) => set('email', e.target.value)} onBlur={() => touch('email')} placeholder="nama@email.com" autoComplete="email" maxLength={EMAIL_MAX} required />
                   </Field>
                 </>
               )}
@@ -240,7 +247,7 @@ export default function Auth() {
                 {mode === 'register' ? (
                   <PasswordInput value={f.password} onChange={(v) => set('password', v)} autoComplete="new-password" show={showPassword} onToggleShow={() => setShowPassword((v) => !v)} required />
                 ) : (
-                  <input type="password" className={inputCls} value={f.password} onChange={(e) => set('password', e.target.value)} required />
+                  <input type="password" className={inputCls} value={f.password} onChange={(e) => set('password', e.target.value)} autoComplete="current-password" required />
                 )}
               </Field>
               {mode === 'register' && f.password.length > 0 && (
@@ -272,7 +279,7 @@ export default function Auth() {
 
           <p className="text-center text-sm text-mute">
             {mode === 'login' ? 'Belum punya akun?' : 'Sudah punya akun?'}{' '}
-            <button type="button" className="font-semibold text-brand hover:underline" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setErr(null); setOtpErr(null); setOtpStep('form'); setOtpCode(''); setShowPassword(false) }}>
+            <button type="button" className="font-semibold text-brand hover:underline" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setErr(null); setOtpErr(null); setOtpStep('form'); setOtpCode(''); setShowPassword(false); setTouched({}) }}>
               {mode === 'login' ? 'Daftar sekarang' : 'Login'}
             </button>
           </p>

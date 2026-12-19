@@ -83,6 +83,10 @@ return [
         'username' => env('DB_USERNAME', 'root'),
         'password' => env('DB_PASSWORD', ''),
         'charset' => 'utf8mb4',
+        // Database cloud (TiDB Cloud Starter) mewajibkan TLS di port 4000.
+        // Lokal (Laragon) biarkan DB_SSL=false.
+        'ssl' => (bool) env('DB_SSL', false),
+        'ssl_ca' => env('DB_SSL_CA', '/etc/ssl/certs/ca-certificates.crt'),
     ],
     'jwt' => [
         'secret' => env('JWT_SECRET', 'forafa_secret_key_native_php_2026_change_in_production'),

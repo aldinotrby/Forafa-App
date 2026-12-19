@@ -1,0 +1,41 @@
+# Forafa-App Backend — Render Blueprint (free tier)
+# Letakkan file ini di root repositori. Nilai rahasia TIDAK ditulis di sini;
+# isi lewat Render Dashboard > service > Environment.
+services:
+  - type: web
+    name: forafa-api
+    runtime: docker
+    plan: free
+    branch: main
+    rootDir: server
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1
+    autoDeploy: false # deployment dipicu GitHub Actions lewat Deploy Hook
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: API_PREFIX
+        value: /api/v1
+      - key: DB_PORT
+        value: "4000" # TiDB Cloud Starter (MySQL-compatible, TLS)
+      - key: DB_SSL
+        value: "true"
+      # Diisi manual di dashboard (sync: false = tidak ditimpa blueprint):
+      - key: DB_HOST
+        sync: false
+      - key: DB_DATABASE
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false # contoh: https://forafa-app.vercel.app
+      - key: MAIL_USERNAME
+        sync: false
+      - key: MAIL_APP_PASSWORD
+        sync: false

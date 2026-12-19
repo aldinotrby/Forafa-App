@@ -50,6 +50,16 @@ class Database {
             $initCommandAttr => "SET NAMES {$dbConfig['charset']} COLLATE {$dbConfig['charset']}_unicode_ci",
         ];
 
+        // TiDB Cloud Starter menolak koneksi tanpa TLS. Mengisi
+        // MYSQL_ATTR_SSL_CA mengaktifkan TLS sekaligus verifikasi
+        // sertifikat server memakai CA bundle sistem.
+        if (!empty($dbConfig['ssl'])) {
+            $sslCaAttr = defined('Pdo\\Mysql::ATTR_SSL_CA')
+                ? Pdo\Mysql::ATTR_SSL_CA
+                : PDO::MYSQL_ATTR_SSL_CA;
+            $options[$sslCaAttr] = $dbConfig['ssl_ca'];
+        }
+
         try {
             $pdo = new PDO($dsn, $dbConfig['username'], $dbConfig['password'], $options);
             if ($selectDb) {

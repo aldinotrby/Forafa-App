@@ -16,7 +16,9 @@ export const USERNAME_MAX = 20
 export const EMAIL_MAX = 255
 
 const USERNAME_PATTERN = /^[a-z0-9_]+$/i
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+// Domain: label dipisah titik tunggal — menolak titik berurutan
+// (rina@desa..id), titik di awal/akhir domain, dan @ ganda.
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/
 
 export function validateUsername(value: string): string | null {
   const v = value.trim()

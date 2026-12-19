@@ -21,3 +21,6 @@ Thumbs.db
 # Temporary & build outputs
 dist/
 build/
+
+# Laporan coverage unit test
+coverage/

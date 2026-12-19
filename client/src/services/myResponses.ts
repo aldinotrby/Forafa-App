@@ -28,7 +28,7 @@ const API_BASE = '/api/v1'
 /** Ambil riwayat milik akun login dari backend. Null bila tidak ada token
     atau pengambilan gagal (backend mati / sesi habis / respons tak dikenal). */
 export async function fetchMyResponses(signal?: AbortSignal): Promise<ServerResponseItem[] | null> {
-  let token: string | null = null
+  let token: string | null
   try {
     token = sessionStorage.getItem('fa_token')
   } catch {

@@ -19,7 +19,7 @@ export default function UserWorkspace({ asUserId, onBack, adminBanner, initialOp
   const [creating, setCreating] = useState<Kind | null>(null)
   /** Id respons yang sudah dibaca owner (notifikasi masukan baru). */
   const [seenIds, setSeenIds] = useState<string[]>(() => loadSeenResponseIds())
-  const { mine, resp } = useMine(effectiveUserId)
+  const { resp } = useMine(effectiveUserId)
   /** Respons masuk yang belum dibaca, urut terbaru dulu. */
   const unseen = useMemo(
     () => [...resp.filter((r) => !seenIds.includes(r.id))].sort((a, b) => +new Date(b.at) - +new Date(a.at)),

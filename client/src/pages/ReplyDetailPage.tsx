@@ -51,12 +51,13 @@ export default function ReplyDetailPage({ responseId }: { responseId: string }) 
   // tampilkan dari data lokal saja.
   useEffect(() => {
     let cancelled = false
-    let hasToken = false
-    try {
-      hasToken = Boolean(sessionStorage.getItem('fa_token'))
-    } catch {
-      hasToken = false
-    }
+    const hasToken = (() => {
+      try {
+        return Boolean(sessionStorage.getItem('fa_token'))
+      } catch {
+        return false
+      }
+    })()
     if (!hasToken) {
       setServerDone(true)
       return

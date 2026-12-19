@@ -9,6 +9,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../utils/JWT.php';
 require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../models/Session.php';
+require_once __DIR__ . '/../models/WarningSystem.php';
 require_once __DIR__ . '/../config/database.php';
 
 class AuthMiddleware {
@@ -60,12 +61,18 @@ class AuthMiddleware {
             ApiResponse::error("Session telah kedaluwarsa atau telah keluar. Silakan login kembali.", 401);
         }
 
-        $stmt = $db->prepare("SELECT id, username, email, role, bio, avatar, username_changed_at, email_changed_at, created_at FROM users WHERE id = :id");
+        $stmt = $db->prepare("SELECT id, username, email, role, bio, avatar, username_changed_at, email_changed_at, warning_points, warning_level, account_status, suspended_until, created_at FROM users WHERE id = :id");
         $stmt->execute([':id' => $payload['sub']]);
         $user = $stmt->fetch();
 
         if (!$user) {
             ApiResponse::error("Pengguna tidak ditemukan.", 404);
+        }
+
+        // Enforce active sanctions (suspended / banned)
+        $sanctionBlock = WarningSystem::checkActorAccess($db, $user['id'], null, 'auth');
+        if ($sanctionBlock !== null) {
+            ApiResponse::error($sanctionBlock['message'], (int)$sanctionBlock['status_code']);
         }
 
         // Attach session metadata

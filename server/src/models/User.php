@@ -23,6 +23,12 @@ class User {
             'email_changed_at' => !empty($row['email_changed_at'])
                 ? gmdate('Y-m-d\TH:i:s\Z', strtotime($row['email_changed_at']))
                 : null,
+            'warning_points' => (int)($row['warning_points'] ?? 0),
+            'warning_level' => (int)($row['warning_level'] ?? 0),
+            'account_status' => $row['account_status'] ?? 'active',
+            'suspended_until' => !empty($row['suspended_until'])
+                ? gmdate('Y-m-d\TH:i:s\Z', strtotime($row['suspended_until']))
+                : null,
             'created_at' => !empty($row['created_at'])
                 ? gmdate('Y-m-d\TH:i:s\Z', strtotime($row['created_at']))
                 : null,

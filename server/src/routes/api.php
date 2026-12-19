@@ -119,6 +119,16 @@ function registerApiRoutes(Router $router): void {
         $router->get("{$p}/analytics/user-stats", [AnalyticsController::class, 'userStats']);
 
         // --------------------------------------------------------------------------
+        // User Warning & Consequence System Routes
+        // --------------------------------------------------------------------------
+        $router->get("{$p}/warnings/me", [WarningController::class, 'myWarnings']);
+        $router->get("{$p}/warnings/users/{id}", [WarningController::class, 'userSummary']);
+        $router->get("{$p}/warnings", [WarningController::class, 'list']);
+        $router->post("{$p}/warnings", [WarningController::class, 'issue']);
+        $router->patch("{$p}/warnings/{id}/resolve", [WarningController::class, 'resolve']);
+        $router->post("{$p}/warnings/{id}/resolve", [WarningController::class, 'resolve']);
+
+        // --------------------------------------------------------------------------
         // Platform Policy & AI Prohibition Audit Routes
         // --------------------------------------------------------------------------
         $router->get("{$p}/policy", function() {

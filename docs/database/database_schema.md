@@ -252,3 +252,45 @@ Menyimpan notifikasi balasan untuk pengisi: saat pembuat link membalas kiriman, 
 | `message` | `TEXT` | YES | `NULL` | Isi pesan notifikasi |
 | `is_read` | `TINYINT(1)` | NO | `0` | Status dibaca (1 = Sudah dibaca, 0 = Belum). Indeks: `idx_notifications_is_read` |
 | `created_at` | `DATETIME` | NO | `CURRENT_TIMESTAMP` | Waktu pembuatan notifikasi |
+
+---
+
+## 📋 14. Tabel: `user_violations`
+Mencatat riwayat pelanggaran kebijakan platform per pengguna terdaftar maupun aktor publik (otomatis maupun manual oleh Administrator).
+
+| Nama Kolom | Tipe Data | Nullable | Default | Keterangan & Constraints |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `VARCHAR(50)` | NO | - | **Primary Key**. Format: `uv_[hex]` |
+| `user_id` | `VARCHAR(50)` | YES | `NULL` | **Foreign Key** -> `users(id)` ON DELETE SET NULL |
+| `actor_key` | `VARCHAR(128)` | NO | - | Kunci aktor (`user:<id>` atau `ip:<hash>`) |
+| `violation_type` | `VARCHAR(60)` | NO | - | Jenis pelanggaran (`ai_prohibited`, `spam_honeypot`, `time_manipulation`, `spam_rate_limit`, dll.) |
+| `severity` | `VARCHAR(20)` | NO | `'medium'` | Tingkat keparahan: `'low'` (1p), `'medium'` (2p), `'high'` (3p), `'critical'` (5p) |
+| `points` | `INT` | NO | `2` | Bobot poin pelanggaran |
+| `warning_level_at_event` | `INT` | NO | `0` | Snapshot tingkat peringatan (0-4) saat kejadian |
+| `consequence_applied` | `VARCHAR(60)` | NO | `'none'` | Konsekuensi (`none`, `warning_notice`, `cooldown_15m`, `suspend_24h`, `permanent_ban`) |
+| `endpoint` | `VARCHAR(150)` | YES | `NULL` | Endpoint tempat pelanggaran terjadi |
+| `description` | `TEXT` | NO | - | Keterangan pelanggaran |
+| `issued_by` | `VARCHAR(50)` | YES | `NULL` | ID Admin penerbit sanksi manual (`NULL` jika otomatis sistem) |
+| `is_resolved` | `TINYINT(1)` | NO | `0` | Status pemulihan pelanggaran (1 = Dicabut/Selesai, 0 = Aktif) |
+| `resolved_note` | `TEXT` | YES | `NULL` | Catatan penyelesaian/banding |
+| `resolved_at` | `DATETIME` | YES | `NULL` | Waktu penyelesaian |
+| `expires_at` | `DATETIME` | YES | `NULL` | Batas masa berlaku poin pelanggaran |
+| `created_at` | `DATETIME` | NO | `CURRENT_TIMESTAMP` | Waktu pelanggaran tercatat |
+
+---
+
+## 📋 15. Tabel: `user_sanctions`
+Menyimpan status tingkat peringatan aktif dan masa berlaku konsekuensi untuk setiap pengguna atau aktor.
+
+| Nama Kolom | Tipe Data | Nullable | Default | Keterangan & Constraints |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `VARCHAR(50)` | NO | - | **Primary Key**. Format: `us_[hex]` |
+| `user_id` | `VARCHAR(50)` | YES | `NULL` | **Foreign Key** -> `users(id)` ON DELETE CASCADE |
+| `actor_key` | `VARCHAR(128)` | NO | - | **Unique Index** (`uk_us_actor_key`) |
+| `total_points` | `INT` | NO | `0` | Akumulasi poin pelanggaran aktif |
+| `warning_level` | `INT` | NO | `0` | Tingkat peringatan (`0` = Normal, `1` = Warned, `2` = Restricted, `3` = Suspended, `4` = Banned) |
+| `sanction_status` | `VARCHAR(30)` | NO | `'active'` | `'active'`, `'warned'`, `'restricted'`, `'suspended'`, `'banned'` |
+| `restricted_until` | `DATETIME` | YES | `NULL` | Batas akhir pembatasan fitur (Level 2) |
+| `suspended_until` | `DATETIME` | YES | `NULL` | Batas akhir penangguhan sementara (Level 3) |
+| `last_violation_at` | `DATETIME` | YES | `NULL` | Waktu pelanggaran terakhir |
+| `updated_at` | `DATETIME` | NO | `CURRENT_TIMESTAMP` | Waktu pembaruan status sanksi |

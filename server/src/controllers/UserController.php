@@ -9,6 +9,7 @@ require_once __DIR__ . '/../models/User.php';
 require_once __DIR__ . '/../models/EmailOtp.php';
 require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
+require_once __DIR__ . '/../middlewares/InputPolicyMiddleware.php';
 require_once __DIR__ . '/../config/database.php';
 
 class UserController {
@@ -27,8 +28,10 @@ class UserController {
             $sql = "SELECT * FROM users WHERE 1=1";
             $params = [];
             if ($search !== null) {
-                $sql .= " AND (LOWER(username) LIKE :search OR LOWER(email) LIKE :search)";
-                $params[':search'] = '%' . strtolower($search) . '%';
+                $sql .= " AND (LOWER(username) LIKE :search_username OR LOWER(email) LIKE :search_email)";
+                $pattern = '%' . strtolower($search) . '%';
+                $params[':search_username'] = $pattern;
+                $params[':search_email'] = $pattern;
             }
             if ($role !== null) {
                 $sql .= " AND role = :role";
@@ -55,6 +58,7 @@ class UserController {
         AuthMiddleware::requireAdmin();
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage(null, $input, '/users');
 
         $username = trim($input['username'] ?? '');
         $email = trim($input['email'] ?? '');
@@ -161,6 +165,7 @@ class UserController {
         $isAdmin = $currentUser['role'] === 'Administrator';
 
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage($db, $input, "/users/{$id}");
         $updateData = [];
 
         // Cooldown 7 hari untuk ganti username/email oleh pemilik akun sendiri.

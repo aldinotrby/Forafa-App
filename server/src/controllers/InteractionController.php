@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../models/Interaction.php';
 require_once __DIR__ . '/../models/Response.php';
+require_once __DIR__ . '/../models/WarningSystem.php';
 require_once __DIR__ . '/../models/Recommendation.php';
 require_once __DIR__ . '/../utils/Response.php';
 require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
@@ -56,8 +57,11 @@ class InteractionController {
         }
 
         if ($search !== null) {
-            $sql .= " AND (LOWER(title) LIKE :search OR LOWER(description) LIKE :search OR LOWER(slug) LIKE :search)";
-            $params[':search'] = '%' . strtolower($search) . '%';
+            $sql .= " AND (LOWER(title) LIKE :search_title OR LOWER(description) LIKE :search_desc OR LOWER(slug) LIKE :search_slug)";
+            $pattern = '%' . strtolower($search) . '%';
+            $params[':search_title'] = $pattern;
+            $params[':search_desc'] = $pattern;
+            $params[':search_slug'] = $pattern;
         }
 
         $sql .= " ORDER BY created_at DESC LIMIT :limit OFFSET :skip";
@@ -100,6 +104,11 @@ class InteractionController {
         }
 
         $db = Database::getConnection();
+        $sanctionBlock = WarningSystem::checkActorAccess($db, $currentUser['id'], null, 'create_interaction');
+        if ($sanctionBlock !== null) {
+            ApiResponse::error($sanctionBlock['message'], (int)$sanctionBlock['status_code']);
+        }
+        InputPolicyMiddleware::enforceInteractionPayload($db, $input, false, '/interactions');
         Recommendation::ensureTablesExist($db);
         try {
             $created = Interaction::create($db, $input, $targetOwnerId);

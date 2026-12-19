@@ -15,6 +15,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../models/User.php';
 require_once __DIR__ . '/../models/EmailOtp.php';
 require_once __DIR__ . '/../utils/Response.php';
+require_once __DIR__ . '/../middlewares/InputPolicyMiddleware.php';
 require_once __DIR__ . '/../config/database.php';
 
 class EmailOtpController
@@ -23,6 +24,7 @@ class EmailOtpController
     public static function send(): void
     {
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage(null, $input, '/auth/email-otp/send');
         $email = strtolower(trim($input['email'] ?? ''));
 
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -57,6 +59,7 @@ class EmailOtpController
     public static function verify(): void
     {
         $input = json_decode(file_get_contents('php://input'), true) ?: [];
+        InputPolicyMiddleware::enforceNoAiUsage(null, $input, '/auth/email-otp/verify');
         $email = strtolower(trim($input['email'] ?? ''));
         $code = trim((string)($input['code'] ?? ''));
 

@@ -11,6 +11,12 @@
  * menampilkan riwayat semua link yang pernah diisi identitas itu, dan
  * di sessionStorage per slug (`fa_voter`) selama tab masih terbuka.
  *
+ * ID token Google (`idToken`) hanya hidup di sessionStorage bersama
+ * voter sesi ini: backend memverifikasinya saat submit publik
+ * (`verification.id_token`, kontrak pasca PR #51) dan token itu
+ * kedaluwarsa ±1 jam, jadi tidak pernah ikut disimpan ke localStorage
+ * (`saveIdentity` membuangnya).
+ *
  * Identitas WhatsApp lama (kunci `wa:...`) yang tersimpan di perangkat
  * dari versi sebelumnya tetap dibaca — riwayatnya tidak hilang — tapi
  * identitas WhatsApp baru tidak bisa dibuat lagi.
@@ -27,6 +33,14 @@ export interface VerifiedVoter {
   label: string
   /** Token verifikasi lama (OTP WhatsApp) — tidak dipakai lagi; Google tidak memakai token. */
   token?: string
+  /**
+   * ID token Google (credential GIS) dari verifikasi sesi ini — dikirim
+   * sebagai `verification.id_token` saat submit publik supaya backend
+   * bisa memverifikasi identitas Google di server (kontrak PR #51).
+   * Hanya disimpan di sessionStorage; `saveIdentity` membuangnya
+   * sebelum menulis ke localStorage.
+   */
+  idToken?: string
   verifiedAt: string
   slug: string
 }
@@ -56,7 +70,10 @@ export function loadIdentities(): VerifiedVoter[] {
     if (raw === null) return []
     const list = JSON.parse(raw) as VerifiedVoter[]
     if (!Array.isArray(list)) return []
-    const cleaned = list.filter((v) => v && !DEMO_IDENTITY_KEYS.has(v.key))
+    const cleaned = list
+      .filter((v) => v && !DEMO_IDENTITY_KEYS.has(v.key))
+      // idToken tidak pernah sah di localStorage — buang bila ada.
+      .map(({ idToken: _dropped, ...v }) => v)
     if (cleaned.length !== list.length) {
       localStorage.setItem(IDENTITY_KEY, JSON.stringify(cleaned))
     }
@@ -67,7 +84,10 @@ export function loadIdentities(): VerifiedVoter[] {
 }
 
 export function saveIdentity(v: VerifiedVoter) {
-  const list = [v, ...loadIdentities().filter((x) => x.key !== v.key)]
+  // idToken tidak boleh masuk localStorage: token itu rahasia sesi
+  // (kedaluwarsa ±1 jam) dan hanya hidup di sessionStorage.
+  const { idToken: _dropped, ...identity } = v
+  const list = [identity, ...loadIdentities().filter((x) => x.key !== v.key)]
   try {
     localStorage.setItem(IDENTITY_KEY, JSON.stringify(list))
   } catch {

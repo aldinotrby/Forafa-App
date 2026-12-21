@@ -394,25 +394,35 @@ Endpoint publik digunakan oleh masyarakat luas tanpa login / otentikasi.
 
 ### 6.2 Kirim Suara / Masukan / Pesan Anonim
 * **Metode & Endpoint**: `POST /api/v1/public/{slug}/submit`
-* **Akses**: Bebas (Publik)
+* **Akses**: Bebas (Publik). Khusus **voting**, identitas Google wajib terverifikasi server (lihat catatan verifikasi di bawah) atau pengisi sudah login (header `Authorization: Bearer <JWT>`).
 * **Request Payload (Vote)**:
   ```json
   {
     "name": "Budi Santoso",
-    "choice": "Taman Mekar Asri"
+    "choice": "Taman Mekar Asri",
+    "is_anonymous": false,
+    "verification": {
+      "type": "google",
+      "id_token": "<ID token Google Identity Services>"
+    }
   }
   ```
+* **Catatan verifikasi (kontrak sejak PR #51)**: identitas Google hanya diterima dari `verification.id_token` yang diverifikasi backend (tanda tangan, `aud`, masa berlaku) atau dari sesi Bearer akun yang sudah login. Kunci mentah dari klien (`verification.identifier` / `voterKey`) **tidak lagi dipercaya** dan diabaikan. ID token Google kedaluwarsa ±1 jam; bila ditolak `401`, klien meminta pengisi verifikasi ulang lalu mengirim ulang. Satu akun Google hanya dapat voting satu kali per interaksi (`409` bila diulang). Untuk feedback dan pesan anonim, `verification.id_token` boleh disertakan agar kiriman tertaut ke riwayat pengisi, tetapi tidak wajib.
 * **Request Payload (Feedback)**:
   ```json
   {
     "name": "Ibu Siti",
-    "message": "[Fasilitas] Ruang tunggu perlu ditambah kursi."
+    "message": "[Fasilitas] Ruang tunggu perlu ditambah kursi.",
+    "is_anonymous": false,
+    "verification": { "type": "google", "id_token": "<ID token Google Identity Services>" }
   }
   ```
 * **Request Payload (Pesan Anonim)**:
   ```json
   {
-    "message": "Lampu penerangan gang mawar padam sejak kemarin."
+    "message": "Lampu penerangan gang mawar padam sejak kemarin.",
+    "is_anonymous": true,
+    "verification": { "type": "google", "id_token": "<ID token Google Identity Services>" }
   }
   ```
 * **Respon Sukses `201 Created`**:
@@ -429,8 +439,14 @@ Endpoint publik digunakan oleh masyarakat luas tanpa login / otentikasi.
     }
   }
   ```
-* **Respon Galat**:
+* **Respon Galat** (bentuk selalu `{"detail": "..."}`):
   * `400 Bad Request`: `{"detail": "Interaksi ini sudah ditutup atau tidak aktif."}`
+  * `401 Unauthorized`: `{"detail": "Token Google OAuth tidak valid atau telah kedaluwarsa."}` — verifikasi ulang untuk token baru.
+  * `403 Forbidden`: interaksi di luar periode aktif / manipulasi waktu klien terdeteksi.
+  * `404 Not Found`: `{"detail": "Link interaksi tidak ditemukan."}`
+  * `409 Conflict`: `{"detail": "Akun Google ini sudah pernah digunakan untuk mengisi voting ini. Setiap akun hanya dapat mengisi satu kali."}`
+  * `422 Unprocessable Entity`: `{"detail": "Verifikasi Google wajib untuk voting. Login dengan Google terlebih dahulu."}` — voting tanpa `verification.id_token` valid dan tanpa sesi Bearer.
+* **Catatan klien**: layar "terkirim" hanya ditampilkan setelah respon `201`; galat di atas ditampilkan ke pengisi beserta tindakan lanjut (coba lagi / verifikasi ulang).
 
 ---
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { addDays, isCappedKind, linkMaxEndDate, MAX_LINK_DAYS, useStore, type Interaction, type Kind, type Response, type Status, type VoteQuestion } from '../services/store'
+import { useDebouncedValue } from '../services/debounce'
 import { loadSeenResponseIds, markResponseSeen, markResponsesSeen } from '../services/ownerNotifications'
 import { MediaUpload } from '../components/MediaUpload'
 import { SessionStatus } from '../components/SessionStatus'
@@ -129,10 +130,25 @@ function useMine(effectiveUserId: string) {
 function Listing({ nav, onOpen, onCreate, effectiveUserId, targetUsername, seenIds, adminView }: {
   nav: Nav; onOpen: (id: string) => void; onCreate: (k: Kind) => void; effectiveUserId: string; targetUsername?: string; seenIds: string[]; adminView?: boolean
 }) {
-  const { user, interactions } = useStore()
+  const { user, interactions, dataSource, demoMode } = useStore()
   const { mine, resp } = useMine(effectiveUserId)
   const kind = nav === 'home' || nav === 'flow' || nav === 'notif' || nav === 'profil' ? null : nav
-  const list = kind ? mine.filter((i) => i.kind === kind) : mine
+  // Pencarian debounced + filter jenis/status + paginasi daftar link (Tugas 5).
+  const [q, setQ] = useState('')
+  const debouncedQ = useDebouncedValue(q)
+  const [kindFilter, setKindFilter] = useState<'Semua' | Kind>('Semua')
+  const [activeFilter, setActiveFilter] = useState<'Semua' | 'Aktif' | 'Nonaktif'>('Semua')
+  const [page, setPage] = useState(0)
+  const base = kind ? mine.filter((i) => i.kind === kind) : mine
+  const needle = debouncedQ.trim().toLowerCase()
+  const list = base
+    .filter((i) => kindFilter === 'Semua' || i.kind === kindFilter)
+    .filter((i) => activeFilter === 'Semua' || (activeFilter === 'Aktif') === i.active)
+    .filter((i) => !needle || `${i.title} ${i.description} ${i.slug}`.toLowerCase().includes(needle))
+  const PER_PAGE = 6
+  const pages = Math.max(1, Math.ceil(list.length / PER_PAGE))
+  const cur = Math.min(page, pages - 1)
+  const visible = list.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE)
   const count = (k: Kind) => mine.filter((i) => i.kind === k).length
   const recent = [...resp].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 6)
   const findInteraction = (iid: string) => interactions.find((i) => i.id === iid)
@@ -147,6 +163,10 @@ function Listing({ nav, onOpen, onCreate, effectiveUserId, targetUsername, seenI
           <p className="text-xs font-bold uppercase tracking-widest text-brand">{greetSub}</p>
           <h1 className="font-display text-4xl font-extrabold tracking-tight">{kind ? KIND[kind].long : greetLabel}</h1>
           {!targetUsername && <div className="mt-3"><SessionStatus variant="pill" /></div>}
+          <p className="mt-2 text-xs text-mute" role="status">
+            Sumber data: <b>{dataSource === 'server' ? 'REST API (server)' : dataSource === 'memuat' ? 'memuat dari server…' : 'lokal di perangkat ini (server belum terjangkau)'}</b>
+            {demoMode && ' · mode demo aktif'}
+          </p>
         </div>
         {kind ? (
           <Btn onClick={() => onCreate(kind)}>+ Buat {KIND[kind].label}</Btn>
@@ -204,11 +224,32 @@ function Listing({ nav, onOpen, onCreate, effectiveUserId, targetUsername, seenI
 
       <section className="space-y-3">
         <h2 className="font-display text-xl font-bold">{kind ? 'Daftar interaksi' : 'Semua interaksi'}</h2>
+        <div className="flex flex-wrap gap-2">
+          <input className={`${inputCls} max-w-xs flex-1`} placeholder="Cari judul, deskripsi, atau slug link…" value={q}
+            onChange={(e) => { setQ(e.target.value); setPage(0) }} aria-label="Cari interaksi" />
+          {!kind && (
+            <select className={`${inputCls} w-44`} value={kindFilter} aria-label="Filter jenis"
+              onChange={(e) => { setKindFilter(e.target.value as never); setPage(0) }}>
+              <option value="Semua">Semua jenis</option>
+              <option value="vote">Voting</option>
+              <option value="feedback">Kritik &amp; Saran</option>
+              <option value="anon">Pesan Anonim</option>
+            </select>
+          )}
+          <select className={`${inputCls} w-36`} value={activeFilter} aria-label="Filter status"
+            onChange={(e) => { setActiveFilter(e.target.value as never); setPage(0) }}>
+            <option>Semua</option><option>Aktif</option><option>Nonaktif</option>
+          </select>
+        </div>
         {list.length === 0 && (
-          <Card className="p-10 text-center text-sm text-mute">Belum ada interaksi. Buat yang pertama untuk mendapatkan public link.</Card>
+          <Card className="p-10 text-center text-sm text-mute">
+            {base.length === 0
+              ? 'Belum ada interaksi. Buat yang pertama untuk mendapatkan public link.'
+              : 'Tidak ada interaksi yang cocok dengan pencarian dan filter ini.'}
+          </Card>
         )}
         <div className="grid gap-3 md:grid-cols-2">
-          {list.map((i) => {
+          {visible.map((i) => {
             const n = resp.filter((r) => r.iid === i.id).length
             const nNew = resp.filter((r) => r.iid === i.id && !seenIds.includes(r.id)).length
             return (
@@ -227,6 +268,15 @@ function Listing({ nav, onOpen, onCreate, effectiveUserId, targetUsername, seenI
             )
           })}
         </div>
+        {pages > 1 && (
+          <div className="flex items-center justify-between text-sm text-mute">
+            <span>Halaman {cur + 1} dari {pages} · {list.length} interaksi</span>
+            <div className="flex gap-2">
+              <Btn variant="ghost" disabled={cur === 0} onClick={() => setPage(cur - 1)}>Sebelumnya</Btn>
+              <Btn variant="ghost" disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)}>Berikutnya</Btn>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   )
@@ -253,6 +303,7 @@ function Notifications({ unseen, resp, onOpenResponse, onMarkAll, adminView }: {
   ]
   const [filter, setFilter] = useState<'Semua' | Kind>('Semua')
   const [q, setQ] = useState('')
+  const debouncedQ = useDebouncedValue(q)
   const [onlyNew, setOnlyNew] = useState(false)
   const [sort, setSort] = useState<'terbaru' | 'terlama'>('terbaru')
   const [limit, setLimit] = useState(12)
@@ -265,7 +316,7 @@ function Notifications({ unseen, resp, onOpenResponse, onMarkAll, adminView }: {
     .filter((r) => filter === 'Semua' || kindOf(r) === filter)
     .filter((r) => !onlyNew || unseenIds.has(r.id))
     .filter((r) => {
-      const needle = q.trim().toLowerCase()
+      const needle = debouncedQ.trim().toLowerCase()
       if (!needle) return true
       const hay = `${r.name ?? 'Anonim'} ${findInteraction(r.iid)?.title ?? ''}`.toLowerCase()
       return hay.includes(needle)
@@ -665,8 +716,9 @@ function VerifiedChip({ r, adminView }: { r: Response; adminView?: boolean }) {
 function Responses({ it, rs, seenIds, adminView }: { it: Interaction; rs: Response[]; seenIds: string[]; adminView?: boolean }) {
   const { patchResponse, removeResponse } = useStore()
   const [q, setQ] = useState('')
+  const debouncedQ = useDebouncedValue(q)
   const [st, setSt] = useState<'Semua' | Status>('Semua')
-  const list = rs.filter((r) => (st === 'Semua' || r.status === st) && `${r.name ?? ''} ${r.choice ?? ''} ${r.message ?? ''}`.toLowerCase().includes(q.toLowerCase()))
+  const list = rs.filter((r) => (st === 'Semua' || r.status === st) && `${r.name ?? ''} ${r.choice ?? ''} ${r.message ?? ''}`.toLowerCase().includes(debouncedQ.trim().toLowerCase()))
 
   return (
     <Card className="space-y-4 p-5">

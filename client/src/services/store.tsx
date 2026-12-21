@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { disableGoogleAutoSelect, type GoogleProfile } from './googleAuth'
 import { BIO_MAX_LENGTH, PROFILE_CHANGE_COOLDOWN_MS, bioLength } from './profile'
 import { checkPasswordRequirements, PASSWORD_REQUIREMENTS_MESSAGE } from './passwordStrength'
+import { demoRequested, interactionFromApi, mergeById, responseFromApi, type DataSource } from './integration'
 
 export type Kind = 'vote' | 'feedback' | 'anon'
 export type Status = 'Baru' | 'Dibaca' | 'Diproses' | 'Selesai'
@@ -171,6 +172,12 @@ interface Store {
   submit: (r: Omit<Response, 'id' | 'at' | 'status'>) => void
   patchResponse: (id: string, patch: Partial<Response>) => void
   removeResponse: (id: string) => void
+  /** true bila data contoh diminta eksplisit (tombol demo / ?demo=1). */
+  demoMode: boolean
+  /** Masukkan data contoh lokal; satu-satunya jalur seed sejak Tugas 5. */
+  enableDemo: () => void
+  /** Sumber data workspace terakhir: server, lokal, atau sedang memuat. */
+  dataSource: DataSource
 }
 
 const Ctx = createContext<Store>(null as never)
@@ -393,13 +400,19 @@ function navigationType(): string {
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [users, setUsers] = useState<User[]>(() => load('fa_users', seedUsers))
+  // Tugas 5: kunjungan pertama mulai KOSONG. Data contoh hanya masuk
+  // lewat mode demo eksplisit (tombol di halaman login atau ?demo=1),
+  // supaya yang tampil di aplikasi adalah data hasil alur aplikasi
+  // sendiri, bukan mock. Data lokal yang sudah ada tidak disentuh.
+  const [demoMode, setDemoMode] = useState(() => demoRequested(location.search, localStorage.getItem('fa_demo')))
+  const [dataSource, setDataSource] = useState<DataSource>('lokal')
+  const [users, setUsers] = useState<User[]>(() => load('fa_users', demoMode ? seedUsers : []))
   const [sessionId, setSessionId] = useState<string | null>(() => load('fa_session', null, sessionStorage))
   const [session, setSession] = useState<SessionInfo | null>(() => load('fa_session_info', null, sessionStorage))
   const [sessionHistory, setSessionHistory] = useState<SessionHistory>(() => load('fa_session_history', { lastTabClosedAt: null, lastLogoutAt: null }))
   const [presence, setPresence] = useState<Presence>(() => (typeof document !== 'undefined' && document.visibilityState === 'visible' ? 'online' : 'inactive'))
-  const [interactions, setInteractions] = useState(() => load('fa_inter', seedInteractions))
-  const [responses, setResponses] = useState(() => load('fa_resp', seedResponses))
+  const [interactions, setInteractions] = useState(() => load('fa_inter', demoMode ? seedInteractions : []))
+  const [responses, setResponses] = useState(() => load('fa_resp', demoMode ? seedResponses : []))
   const tabInitRef = useRef(false)
 
   useEffect(() => localStorage.setItem('fa_users', JSON.stringify(users)), [users])
@@ -558,6 +571,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!sessionId) setSession((prev) => (prev ? null : prev))
   }, [sessionId])
 
+
+  // --- Muat link & respons pemilik dari REST API (Tugas 5) -----------------
+  // Token backend didapat tak serempak setelah login, jadi pemuatan dicoba
+  // beberapa kali dengan jeda pendek. Hasil server digabung per id (server
+  // menang); baris lokal yang belum tersinkron tetap dipertahankan. Bila
+  // server tidak terjangkau atau token tidak ada, dataSource tetap 'lokal'
+  // dan antarmuka menyatakannya terbuka — tidak ada klaim cloud palsu.
+  useEffect(() => {
+    if (!sessionId) { setDataSource('lokal'); return }
+    let cancelled = false
+    const loadFromApi = async (): Promise<boolean> => {
+      if (!sessionStorage.getItem('fa_token')) return false
+      setDataSource('memuat')
+      const res = await apiCall('/interactions?limit=500')
+      if (!res || !res.ok) return false
+      const rows = await res.json().catch(() => null)
+      if (!Array.isArray(rows) || cancelled) return false
+      const serverInteractions = rows
+        .map((r) => interactionFromApi(r, sessionId))
+        .filter((x): x is Interaction => x !== null)
+      const serverResponses: Response[] = []
+      for (const it of serverInteractions) {
+        const rr = await apiCall(`/interactions/${encodeURIComponent(it.id)}/responses?limit=500`)
+        if (!rr || !rr.ok) continue
+        const list = await rr.json().catch(() => null)
+        const arr = Array.isArray(list) ? list : Array.isArray(list?.data) ? list.data : []
+        for (const row of arr) {
+          const parsed = responseFromApi(row)
+          if (parsed) serverResponses.push(parsed)
+        }
+      }
+      if (cancelled) return true
+      setInteractions((prev) => mergeById(prev, serverInteractions))
+      setResponses((prev) => mergeById(prev, serverResponses))
+      setDataSource('server')
+      return true
+    }
+    const timers = [0, 800, 2000, 5000].map((ms) => setTimeout(() => {
+      void loadFromApi().then((ok) => { if (!ok && !cancelled) setDataSource('lokal') })
+    }, ms))
+    return () => { cancelled = true; timers.forEach(clearTimeout) }
+  }, [sessionId])
+
   const store = useMemo<Store>(() => {
     const user = users.find((u) => u.id === sessionId) ?? null
     const startSession = (u: User) => {
@@ -573,6 +629,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       presence,
       loginStatus: user ? 'masuk' : 'keluar',
       sessionHistory,
+      demoMode,
+      dataSource,
+      enableDemo: () => {
+        try { localStorage.setItem('fa_demo', '1') } catch { /* abaikan */ }
+        setDemoMode(true)
+        setUsers((prev) => mergeById(seedUsers, prev))
+        setInteractions((prev) => mergeById(seedInteractions, prev))
+        setResponses((prev) => mergeById(seedResponses, prev))
+      },
       register: ({ username, email, password, verificationToken }) => {
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Format email tidak valid.'
         if (!/^[a-z0-9_]{3,20}$/i.test(username)) return 'Username 3-20 karakter: huruf, angka, underscore.'
@@ -886,7 +951,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         apiCall(`/responses/${id}`, { method: 'DELETE' })
       },
     }
-  }, [users, sessionId, interactions, responses, session, presence, sessionHistory])
+  }, [users, sessionId, interactions, responses, session, presence, sessionHistory, demoMode, dataSource])
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>
 }

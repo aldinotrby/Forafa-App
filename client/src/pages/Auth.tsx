@@ -18,7 +18,7 @@ function GoogleIcon() {
 }
 
 export default function Auth() {
-  const { login, register, loginWithGoogle, loginStatus, sessionHistory, users } = useStore()
+  const { login, register, loginWithGoogle, loginStatus, sessionHistory, users, demoMode, enableDemo } = useStore()
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [err, setErr] = useState<string | null>(null)
   const [f, setF] = useState({ id: '', username: '', email: '', password: '' })
@@ -289,11 +289,15 @@ export default function Auth() {
             <p className="mt-0.5 text-xs text-mute">Lihat riwayat voting, kritik &amp; saran, dan balasan dari pembuat link — masuk dengan akun Google.</p>
             <Btn type="button" variant="ghost" className="mt-2 w-full" onClick={() => { location.hash = '#/riwayat' }}>Masuk ke Dashboard Pengisi →</Btn>
           </div>
-          {mode === 'login' && (
+          {mode === 'login' && (demoMode ? (
             <p className="rounded-lg bg-brand-soft px-3 py-2 text-xs text-brand">
-              Demo User: <b>forafa</b> / forafa123 &nbsp;·&nbsp; Admin: <b>admin</b> / admin12345
+              Mode demo aktif (data contoh lokal). User: <b>forafa</b> / forafa123 &nbsp;·&nbsp; Admin: <b>admin</b> / admin12345
             </p>
-          )}
+          ) : (
+            <button type="button" onClick={enableDemo} className="w-full rounded-lg border border-dashed border-line px-3 py-2 text-xs font-semibold text-mute hover:text-ink">
+              Coba mode demo — muat data contoh lokal
+            </button>
+          ))}
 
           <div className="space-y-1 rounded-lg border border-line bg-white px-3 py-2.5 text-xs text-mute" role="status" aria-label="Status login pengguna">
             <p className="flex items-center gap-2">

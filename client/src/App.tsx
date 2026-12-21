@@ -18,7 +18,9 @@ function Router() {
   if (m) return <Public slug={m[1]} />
   const rb = hash.match(/^#\/balasan\/([^/]+)/)
   if (rb) return <ReplyDetailPage responseId={decodeURIComponent(rb[1])} />
-  if (hash === '#/riwayat' || hash.startsWith('#/riwayat')) return <VoterDashboard />
+  // Riwayat pengisi: #/riwayat (termasuk alias #/riwayat-saya) dan
+  // alias #/dashboard-pengisi — hasil resolusi konflik T5, kedua rute dipertahankan.
+  if (hash.startsWith('#/riwayat') || hash.startsWith('#/dashboard-pengisi')) return <VoterDashboard />
   return user ? <Workspace /> : <Auth />
 }
 

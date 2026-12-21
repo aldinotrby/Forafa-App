@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore, type Response, type User, type Kind } from '../services/store'
+import { useDebouncedValue } from '../services/debounce'
 import { requestEmailOtp, verifyEmailOtp } from '../services/emailOtpService'
 import { loadSeenResponseIds, markResponseSeen, markResponsesSeen } from '../services/ownerNotifications'
 import UserWorkspace from './UserWorkspace'
@@ -217,10 +218,11 @@ function AdminUsers({ onViewUser, seenIds }: { onViewUser: (u: User) => void; se
   const { users, interactions, responses, adminCreateUser, updateUser, removeUser } = useStore()
   const [modal, setModal] = useState<null | { type: 'create' } | { type: 'edit'; user: User }>(null)
   const [q, setQ] = useState('')
+  const debouncedQ = useDebouncedValue(q)
 
   const regularUsers = users.filter((u) => u.role === 'User')
   const filtered = regularUsers.filter(
-    (u) => u.username.toLowerCase().includes(q.toLowerCase()) || u.email.toLowerCase().includes(q.toLowerCase())
+    (u) => u.username.toLowerCase().includes(debouncedQ.trim().toLowerCase()) || u.email.toLowerCase().includes(debouncedQ.trim().toLowerCase())
   )
 
   const interCount = (uid: string) => interactions.filter((i) => i.ownerId === uid).length
@@ -358,6 +360,7 @@ function AdminNotifications({ unseen, onOpenResponse, onMarkAll }: {
   ]
   const [filter, setFilter] = useState<'Semua' | Kind>('Semua')
   const [q, setQ] = useState('')
+  const debouncedQ = useDebouncedValue(q)
   const [onlyNew, setOnlyNew] = useState(false)
   const [sort, setSort] = useState<'terbaru' | 'terlama'>('terbaru')
   const [limit, setLimit] = useState(12)
@@ -370,7 +373,7 @@ function AdminNotifications({ unseen, onOpenResponse, onMarkAll }: {
     .filter((r) => filter === 'Semua' || kindOf(r) === filter)
     .filter((r) => !onlyNew || unseenIds.has(r.id))
     .filter((r) => {
-      const needle = q.trim().toLowerCase()
+      const needle = debouncedQ.trim().toLowerCase()
       if (!needle) return true
       const hay = `${r.name ?? 'Anonim'} ${findInteraction(r.iid)?.title ?? ''}`.toLowerCase()
       return hay.includes(needle)

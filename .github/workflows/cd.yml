@@ -78,44 +78,41 @@ jobs:
     environment: production
 
     steps:
-      - name: Download Frontend Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-production-bundle
-          path: deploy/client
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
-      - name: Download Backend Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: backend-production-bundle
-          path: deploy/server
-
-      - name: Verify Bundle Integrity
+      - name: Deploy Backend to Railway
+        working-directory: server
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: |
-          echo "📦 Memverifikasi struktur file deployment..."
-          test -f deploy/client/index.html || { echo "Frontend bundle missing index.html"; exit 1; }
-          test -f deploy/server/router.php || { echo "Backend bundle missing router.php"; exit 1; }
-          test -f deploy/server/index.php || { echo "Backend bundle missing index.php"; exit 1; }
-          echo "✅ File bundle lengkap dan siap dideploy."
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            echo "::error::Secret RAILWAY_TOKEN belum diisi"
+            exit 1
+          fi
+          npx --yes @railway/cli up --service Forafa-App --environment production --detach
+          echo "Deployment backend terpicu ke Railway (service Forafa-App, environment production)"
 
-      - name: Deployment Step (Simulated / Webhook / Cloud)
+      - name: Health Check API Produksi
+        env:
+          PRODUCTION_API_URL: ${{ vars.PRODUCTION_API_URL }}
         run: |
-          echo "🚀 Menerapkan rilis Forafa-App ke server target..."
-          echo "Target Environment: ${{ github.event.inputs.target_environment || 'production' }}"
-          echo "Commit SHA: ${{ github.sha }}"
-          echo "Ref: ${{ github.ref }}"
+          PRODUCTION_API_URL="${PRODUCTION_API_URL%/}"
+          sleep 30
+          for i in $(seq 1 18); do
+            if curl --fail --silent "$PRODUCTION_API_URL/api/v1" | grep -q '"status":"ok"'; then
+              echo "API produksi sehat pada percobaan ke-$i: $PRODUCTION_API_URL/api/v1"
+              exit 0
+            fi
+            echo "Percobaan ke-$i belum sehat, menunggu 10 detik..."
+            sleep 10
+          done
+          echo "::error::API produksi tidak sehat setelah 3 menit"
+          exit 1
 
       - name: Emit Deployment Summary
         if: always()
         run: |
-          echo "### 🌐 Forafa-App Deployment Summary" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status**: ✅ Deployment Berhasil" >> $GITHUB_STEP_SUMMARY
-          echo "- **Commit**: \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- **Branch/Tag**: \`${{ github.ref_name }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- **Target Environment**: \`${{ github.event.inputs.target_environment || 'production' }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Komponen | Tipe Paket | Output |" >> $GITHUB_STEP_SUMMARY
-          echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
-          echo "| Frontend | SPA Static Bundle (Vite) | \`client/dist\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Backend API | PHP Native Service | \`server/src\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| Database Schema | MySQL DDL Migrations | \`database.sql\` |" >> $GITHUB_STEP_SUMMARY
+          echo "### Forafa-App Deployment Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commit: \`${{ github.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- API: ${{ vars.PRODUCTION_API_URL }}/api/v1" >> "$GITHUB_STEP_SUMMARY"

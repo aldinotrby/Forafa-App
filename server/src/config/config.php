@@ -167,6 +167,13 @@ return [
         'suspend_hours' => (int)env('WARNING_SUSPEND_HOURS', 24),
         'violation_expiry_days' => (int)env('WARNING_VIOLATION_EXPIRY_DAYS', 30),
     ],
+    'cloudinary' => [
+        // Signed upload + destroy (Tugas 5). API secret hanya di server
+        // (env Railway), tidak pernah dikirim ke klien.
+        'cloud_name' => env('CLOUDINARY_CLOUD_NAME', ''),
+        'api_key' => env('CLOUDINARY_API_KEY', ''),
+        'api_secret' => env('CLOUDINARY_API_SECRET', ''),
+    ],
     'cors' => [
         'origins' => array_filter(array_map('trim', explode(',', env('CORS_ALLOWED_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000')))),
     ],

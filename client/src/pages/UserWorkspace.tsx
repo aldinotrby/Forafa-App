@@ -152,7 +152,7 @@ function Listing({ nav, onOpen, onCreate, effectiveUserId, targetUsername, seenI
   const localVisible = list.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE)
   // Daftar server-side: pencarian debounced, filter jenis/status aktif,
   // dan paginasi dikerjakan backend (search/kind/active/page/limit),
-  // bukan menyaring hasil muat-awal limit=500 di klien. Mode page
+  // bukan menyaring hasil muat-awal ber-limit raksasa di klien. Mode page
   // mengembalikan total + total_pages dari COUNT(*) server. Bila
   // server tidak terjangkau
   // (queryInteractions null) daftar lokal di atas tetap dipakai.

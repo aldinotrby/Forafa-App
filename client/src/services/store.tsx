@@ -3,7 +3,7 @@ import { disableGoogleAutoSelect, type GoogleProfile } from './googleAuth'
 import { BIO_MAX_LENGTH, PROFILE_CHANGE_COOLDOWN_MS, bioLength } from './profile'
 import { checkPasswordRequirements, PASSWORD_REQUIREMENTS_MESSAGE } from './passwordStrength'
 import { demoRequested, interactionFromApi, mergeById, responseFromApi, type DataSource } from './integration'
-import { buildInteractionsPath, parseUserStats, shouldSurfaceWriteError, writeErrorMessage, type InteractionsQuery, type UserStats, parseInteractionsPage } from './serverQuery'
+import { buildInteractionResponsesPath, buildInteractionsPath, fetchAllPages, INITIAL_INTERACTIONS_PAGE_SIZE, mapWithConcurrency, parsePageEnvelope, parseUserStats, RESPONSE_LOAD_CONCURRENCY, shouldSurfaceWriteError, writeErrorMessage, type InteractionsQuery, type UserStats, parseInteractionsPage } from './serverQuery'
 
 export type Kind = 'vote' | 'feedback' | 'anon'
 export type Status = 'Baru' | 'Dibaca' | 'Diproses' | 'Selesai'
@@ -620,24 +620,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // Pencarian/filter/paginasi daftar TIDAK lagi bergantung padanya:
       // Listing memakai query server-side per halaman (queryInteractions)
       // dan statistik dasbor memakai agregat /analytics/user-stats.
-      const res = await apiCall('/interactions?limit=500')
-      if (!res || !res.ok) return false
-      const rows = await res.json().catch(() => null)
-      if (!Array.isArray(rows) || cancelled) return false
+      // Tidak ada lagi satu permintaan ber-limit raksasa: daftar link
+      // diikuti halaman demi halaman (page/limit/total_pages server,
+      // halaman lanjutan paralel terbatas), lalu respons tiap link
+      // dimuat paralel dengan konkurensi terbatas — bukan berurutan
+      // satu per satu — dan tiap link mengikuti paginasi responsnya
+      // sendiri. Link yang responsnya gagal dimuat dilewati (data
+      // lokalnya tetap tampil), sama seperti perilaku sebelumnya.
+      const rows = await fetchAllPages(async (page) => {
+        const res = await apiCall(buildInteractionsPath({ limit: INITIAL_INTERACTIONS_PAGE_SIZE, page }))
+        if (!res || !res.ok) return null
+        return parseInteractionsPage<unknown>(await res.json().catch(() => null))
+      }, RESPONSE_LOAD_CONCURRENCY)
+      if (!rows || cancelled) return false
       const serverInteractions = rows
         .map((r) => interactionFromApi(r, sessionId))
         .filter((x): x is Interaction => x !== null)
-      const serverResponses: Response[] = []
-      for (const it of serverInteractions) {
-        const rr = await apiCall(`/interactions/${encodeURIComponent(it.id)}/responses?limit=500`)
-        if (!rr || !rr.ok) continue
-        const list = await rr.json().catch(() => null)
-        const arr = Array.isArray(list) ? list : Array.isArray(list?.data) ? list.data : []
-        for (const row of arr) {
-          const parsed = responseFromApi(row)
-          if (parsed) serverResponses.push(parsed)
-        }
-      }
+      const responsesPerLink = await mapWithConcurrency(
+        serverInteractions,
+        RESPONSE_LOAD_CONCURRENCY,
+        async (it): Promise<Response[]> => {
+          const linkRows = await fetchAllPages(async (page) => {
+            const rr = await apiCall(buildInteractionResponsesPath(it.id, page))
+            if (!rr || !rr.ok) return null
+            return parsePageEnvelope<unknown>(await rr.json().catch(() => null))
+          })
+          if (!linkRows) return []
+          return linkRows
+            .map((row) => responseFromApi(row))
+            .filter((x): x is Response => x !== null)
+        },
+      )
+      const serverResponses = responsesPerLink.flat()
       if (cancelled) return true
       setInteractions((prev) => mergeById(prev, serverInteractions))
       setResponses((prev) => mergeById(prev, serverResponses))

@@ -2,6 +2,9 @@
 /**
  * Analytics & Statistics Controller
  * Applies privacy filtering so anonymous responders remain anonymous across summaries.
+ *
+ * Semua angka dasbor dihitung di server dengan COUNT(*) / GROUP BY di SQL,
+ * bukan dengan menarik semua baris lalu menghitungnya di PHP atau di klien.
  */
 
 declare(strict_types=1);
@@ -13,6 +16,125 @@ require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
 require_once __DIR__ . '/../config/database.php';
 
 class AnalyticsController {
+    private static function emptyByKind(): array {
+        return [
+            'vote' => ['total_interactions' => 0, 'total_responses' => 0],
+            'feedback' => ['total_interactions' => 0, 'total_responses' => 0],
+            'anon' => ['total_interactions' => 0, 'total_responses' => 0],
+        ];
+    }
+
+    /**
+     * Ringkasan statistik dari SQL.
+     *
+     * @param string|null $ownerId null untuk semua interaksi (admin),
+     *                             atau id pemilik untuk statistik satu pengguna.
+     * @return array{total_interactions: int, total_responses: int,
+     *               pending_identity_reviews: int, by_kind: array}
+     */
+    public static function summarize(PDO $db, ?string $ownerId = null): array {
+        $byKind = self::emptyByKind();
+        $ownerParams = $ownerId !== null ? [':owner_id' => $ownerId] : [];
+
+        // Interaksi per jenis: satu query GROUP BY, bukan tarik semua baris.
+        $sqlInteractions = "SELECT kind, COUNT(*) AS total FROM interactions";
+        if ($ownerId !== null) {
+            $sqlInteractions .= " WHERE owner_id = :owner_id";
+        }
+        $sqlInteractions .= " GROUP BY kind";
+
+        $stmt = $db->prepare($sqlInteractions);
+        $stmt->execute($ownerParams);
+        $totalInteractions = 0;
+        foreach ($stmt->fetchAll() as $row) {
+            $count = (int)$row['total'];
+            $totalInteractions += $count;
+            if (isset($byKind[$row['kind']])) {
+                $byKind[$row['kind']]['total_interactions'] = $count;
+            }
+        }
+
+        // Respons valid per jenis (duplikat yang ditolak tidak dihitung).
+        $sqlResponses = "
+            SELECT i.kind AS kind, COUNT(*) AS total
+            FROM responses r
+            JOIN interactions i ON i.id = r.interaction_id
+            WHERE COALESCE(r.identity_status, 'verified') != 'rejected_duplicate'
+        ";
+        if ($ownerId !== null) {
+            $sqlResponses .= " AND i.owner_id = :owner_id";
+        }
+        $sqlResponses .= " GROUP BY i.kind";
+
+        $stmt = $db->prepare($sqlResponses);
+        $stmt->execute($ownerParams);
+        $totalResponses = 0;
+        foreach ($stmt->fetchAll() as $row) {
+            $count = (int)$row['total'];
+            $totalResponses += $count;
+            if (isset($byKind[$row['kind']])) {
+                $byKind[$row['kind']]['total_responses'] = $count;
+            }
+        }
+
+        // Review identitas yang masih pending.
+        $pendingReviews = 0;
+        try {
+            if ($ownerId !== null) {
+                $stmtRev = $db->prepare("
+                    SELECT COUNT(*) AS total
+                    FROM identity_review_cases c
+                    JOIN interactions i ON i.id = c.interaction_id
+                    WHERE c.status = 'pending' AND i.owner_id = :owner_id
+                ");
+                $stmtRev->execute($ownerParams);
+            } else {
+                $stmtRev = $db->query(
+                    "SELECT COUNT(*) AS total FROM identity_review_cases WHERE status = 'pending'"
+                );
+            }
+            $pendingReviews = (int)($stmtRev->fetch()['total'] ?? 0);
+        } catch (Throwable $e) {}
+
+        return [
+            'total_interactions' => $totalInteractions,
+            'total_responses' => $totalResponses,
+            'pending_identity_reviews' => $pendingReviews,
+            'by_kind' => $byKind,
+        ];
+    }
+
+    /**
+     * Respons terbaru (maks 8) dengan judul interaksi dari JOIN,
+     * tanpa memuat peta semua interaksi ke memori.
+     */
+    private static function recentResponses(PDO $db, ?array $currentUser, ?string $ownerId = null): array {
+        $sql = "
+            SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
+                   COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous,
+                   i.title AS interaction_title
+            FROM responses r
+            JOIN interactions i ON i.id = r.interaction_id
+            LEFT JOIN response_identities ri ON ri.response_id = r.id
+            WHERE COALESCE(r.identity_status, 'verified') != 'rejected_duplicate'
+        ";
+        $params = [];
+        if ($ownerId !== null) {
+            $sql .= " AND i.owner_id = :owner_id";
+            $params[':owner_id'] = $ownerId;
+        }
+        $sql .= " ORDER BY r.created_at DESC LIMIT 8";
+
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
+
+        return array_map(function($r) use ($currentUser) {
+            $formatted = ResponseModel::formatWithPrivacy($r, $currentUser);
+            $formatted['interaction_title'] = $r['interaction_title'] ?? 'Interaksi';
+            return $formatted;
+        }, $stmt->fetchAll());
+    }
+
     /**
      * GET /analytics/overview (Administrator Only)
      */
@@ -22,72 +144,18 @@ class AnalyticsController {
         $db = Database::getConnection();
         ResponseModel::ensureTablesExist($db);
 
-        // 1. Total regular users
         $stmtUsers = $db->query("SELECT COUNT(*) AS total FROM users WHERE role = 'User'");
         $totalUsers = (int)($stmtUsers->fetch()['total'] ?? 0);
 
-        // 2. All interactions
-        $allInteractions = $db->query("SELECT id, kind, title FROM interactions")->fetchAll();
-        $totalInteractions = count($allInteractions);
-
-        $interactionKindMap = [];
-        $interactionTitleMap = [];
-        $byKind = [
-            'vote' => ['total_interactions' => 0, 'total_responses' => 0],
-            'feedback' => ['total_interactions' => 0, 'total_responses' => 0],
-            'anon' => ['total_interactions' => 0, 'total_responses' => 0],
-        ];
-
-        foreach ($allInteractions as $i) {
-            $interactionKindMap[$i['id']] = $i['kind'];
-            $interactionTitleMap[$i['id']] = $i['title'];
-            if (isset($byKind[$i['kind']])) {
-                $byKind[$i['kind']]['total_interactions']++;
-            }
-        }
-
-        // 3. All valid responses count (exclude confirmed rejected duplicates)
-        $allResponses = $db->query("SELECT id, interaction_id FROM responses WHERE COALESCE(identity_status, 'verified') != 'rejected_duplicate'")->fetchAll();
-        $totalResponses = count($allResponses);
-
-        foreach ($allResponses as $r) {
-            $kind = $interactionKindMap[$r['interaction_id']] ?? null;
-            if ($kind && isset($byKind[$kind])) {
-                $byKind[$kind]['total_responses']++;
-            }
-        }
-
-        // Pending manual identity reviews
-        $pendingReviews = 0;
-        try {
-            $stmtRev = $db->query("SELECT COUNT(*) AS total FROM identity_review_cases WHERE status = 'pending'");
-            $pendingReviews = (int)($stmtRev->fetch()['total'] ?? 0);
-        } catch (Throwable $e) {}
-
-        // 4. Recent responses (limit 8) with privacy masking for admin
-        $stmtRecent = $db->query("
-            SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
-                   COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
-            FROM responses r
-            LEFT JOIN response_identities ri ON ri.response_id = r.id
-            WHERE COALESCE(r.identity_status, 'verified') != 'rejected_duplicate'
-            ORDER BY r.created_at DESC 
-            LIMIT 8
-        ");
-        $recentRows = $stmtRecent->fetchAll();
-        $recentResponses = array_map(function($r) use ($interactionTitleMap, $adminUser) {
-            $formatted = ResponseModel::formatWithPrivacy($r, $adminUser);
-            $formatted['interaction_title'] = $interactionTitleMap[$r['interaction_id']] ?? 'Interaksi';
-            return $formatted;
-        }, $recentRows);
+        $summary = self::summarize($db);
 
         ApiResponse::json([
             'total_users' => $totalUsers,
-            'total_interactions' => $totalInteractions,
-            'total_responses' => $totalResponses,
-            'pending_identity_reviews' => $pendingReviews,
-            'by_kind' => $byKind,
-            'recent_responses' => $recentResponses,
+            'total_interactions' => $summary['total_interactions'],
+            'total_responses' => $summary['total_responses'],
+            'pending_identity_reviews' => $summary['pending_identity_reviews'],
+            'by_kind' => $summary['by_kind'],
+            'recent_responses' => self::recentResponses($db, $adminUser),
         ], 200);
     }
 
@@ -96,91 +164,18 @@ class AnalyticsController {
      */
     public static function userStats(): void {
         $currentUser = AuthMiddleware::authenticate();
-        $userId = $currentUser['id'];
 
         $db = Database::getConnection();
         ResponseModel::ensureTablesExist($db);
 
-        // 1. User's interactions
-        $stmt = $db->prepare("SELECT id, kind, title FROM interactions WHERE owner_id = :owner_id");
-        $stmt->execute([':owner_id' => $userId]);
-        $userInteractions = $stmt->fetchAll();
-
-        $totalInteractions = count($userInteractions);
-        $interactionIds = array_column($userInteractions, 'id');
-
-        $byKind = [
-            'vote' => ['total_interactions' => 0, 'total_responses' => 0],
-            'feedback' => ['total_interactions' => 0, 'total_responses' => 0],
-            'anon' => ['total_interactions' => 0, 'total_responses' => 0],
-        ];
-
-        $interactionKindMap = [];
-        $interactionTitleMap = [];
-
-        foreach ($userInteractions as $i) {
-            $interactionKindMap[$i['id']] = $i['kind'];
-            $interactionTitleMap[$i['id']] = $i['title'];
-            if (isset($byKind[$i['kind']])) {
-                $byKind[$i['kind']]['total_interactions']++;
-            }
-        }
-
-        $totalResponses = 0;
-        $pendingReviews = 0;
-        $recentResponses = [];
-
-        if (!empty($interactionIds)) {
-            $placeholders = implode(',', array_fill(0, count($interactionIds), '?'));
-            
-            // Total valid responses count (exclude confirmed rejected duplicates)
-            $stmtCount = $db->prepare("SELECT COUNT(*) AS total FROM responses WHERE interaction_id IN ($placeholders) AND COALESCE(identity_status, 'verified') != 'rejected_duplicate'");
-            $stmtCount->execute($interactionIds);
-            $totalResponses = (int)($stmtCount->fetch()['total'] ?? 0);
-
-            // Group by kind count
-            $stmtAllResp = $db->prepare("SELECT interaction_id FROM responses WHERE interaction_id IN ($placeholders) AND COALESCE(identity_status, 'verified') != 'rejected_duplicate'");
-            $stmtAllResp->execute($interactionIds);
-            foreach ($stmtAllResp->fetchAll() as $r) {
-                $kind = $interactionKindMap[$r['interaction_id']] ?? null;
-                if ($kind && isset($byKind[$kind])) {
-                    $byKind[$kind]['total_responses']++;
-                }
-            }
-
-            // Pending manual identity reviews count for user's interactions
-            try {
-                $stmtRev = $db->prepare("SELECT COUNT(*) AS total FROM identity_review_cases WHERE interaction_id IN ($placeholders) AND status = 'pending'");
-                $stmtRev->execute($interactionIds);
-                $pendingReviews = (int)($stmtRev->fetch()['total'] ?? 0);
-            } catch (Throwable $e) {}
-
-            // Recent responses for this user's interactions with privacy masking
-            $stmtRecent = $db->prepare("
-                SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
-                       COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
-                FROM responses r
-                LEFT JOIN response_identities ri ON ri.response_id = r.id
-                WHERE r.interaction_id IN ($placeholders)
-                  AND COALESCE(r.identity_status, 'verified') != 'rejected_duplicate'
-                ORDER BY r.created_at DESC 
-                LIMIT 8
-            ");
-            $stmtRecent->execute($interactionIds);
-            $recentRows = $stmtRecent->fetchAll();
-            $recentResponses = array_map(function($r) use ($interactionTitleMap, $currentUser) {
-                $formatted = ResponseModel::formatWithPrivacy($r, $currentUser);
-                $formatted['interaction_title'] = $interactionTitleMap[$r['interaction_id']] ?? 'Interaksi';
-                return $formatted;
-            }, $recentRows);
-        }
+        $summary = self::summarize($db, $currentUser['id']);
 
         ApiResponse::json([
-            'total_interactions' => $totalInteractions,
-            'total_responses' => $totalResponses,
-            'pending_identity_reviews' => $pendingReviews,
-            'by_kind' => $byKind,
-            'recent_responses' => $recentResponses,
+            'total_interactions' => $summary['total_interactions'],
+            'total_responses' => $summary['total_responses'],
+            'pending_identity_reviews' => $summary['pending_identity_reviews'],
+            'by_kind' => $summary['by_kind'],
+            'recent_responses' => self::recentResponses($db, $currentUser, $currentUser['id']),
         ], 200);
     }
 }

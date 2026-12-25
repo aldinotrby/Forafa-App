@@ -11,6 +11,7 @@ require_once __DIR__ . '/../models/Response.php';
 require_once __DIR__ . '/../models/WarningSystem.php';
 require_once __DIR__ . '/../models/Recommendation.php';
 require_once __DIR__ . '/../utils/Response.php';
+require_once __DIR__ . '/../utils/Pagination.php';
 require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
 require_once __DIR__ . '/../middlewares/InputPolicyMiddleware.php';
 require_once __DIR__ . '/../config/database.php';
@@ -26,56 +27,75 @@ class InteractionController {
         $kind = !empty($_GET['kind']) ? trim($_GET['kind']) : null;
         $ownerId = !empty($_GET['owner_id']) ? trim($_GET['owner_id']) : null;
         $search = !empty($_GET['search']) ? trim($_GET['search']) : (!empty($_GET['q']) ? trim($_GET['q']) : null);
-        $active = isset($_GET['active']) ? (int)(bool)$_GET['active'] : null;
-        $skip = max(0, (int)($_GET['skip'] ?? 0));
-        $limit = max(1, min(500, (int)($_GET['limit'] ?? 100)));
+        $active = null;
+        if (isset($_GET['active'])) {
+            $activeRaw = strtolower(trim((string)$_GET['active']));
+            if (in_array($activeRaw, ['1', 'true'], true)) {
+                $active = 1;
+            } elseif (in_array($activeRaw, ['0', 'false'], true)) {
+                $active = 0;
+            }
+        }
+        // Mode baru: ?page=1&limit=10 -> {data, pagination{total,total_pages}}.
+        // Tanpa page, mode lama ?skip=0&limit=10 -> array polos.
+        $paging = Pagination::parse($_GET, 100, 500);
 
         $db = Database::getConnection();
 
-        $sql = "SELECT * FROM interactions WHERE 1=1";
+        $where = " WHERE 1=1";
         $params = [];
 
         // Hak akses: Pembuat link hanya melihat miliknya sendiri, Admin dapat melihat semua/filter
         if ($currentUser['role'] === 'Administrator') {
             if ($ownerId !== null) {
-                $sql .= " AND owner_id = :owner_id";
+                $where .= " AND owner_id = :owner_id";
                 $params[':owner_id'] = $ownerId;
             }
         } else {
-            $sql .= " AND owner_id = :owner_id";
+            $where .= " AND owner_id = :owner_id";
             $params[':owner_id'] = $currentUser['id'];
         }
 
         if ($kind !== null) {
-            $sql .= " AND kind = :kind";
+            $where .= " AND kind = :kind";
             $params[':kind'] = $kind;
         }
 
         if ($active !== null) {
-            $sql .= " AND active = :active";
+            $where .= " AND active = :active";
             $params[':active'] = $active;
         }
 
         if ($search !== null) {
-            $sql .= " AND (LOWER(title) LIKE :search_title OR LOWER(description) LIKE :search_desc OR LOWER(slug) LIKE :search_slug)";
-            $pattern = '%' . strtolower($search) . '%';
+            $where .= " AND (LOWER(title) LIKE :search_title ESCAPE '!' OR LOWER(description) LIKE :search_desc ESCAPE '!' OR LOWER(slug) LIKE :search_slug ESCAPE '!')";
+            $pattern = Pagination::likePattern($search);
             $params[':search_title'] = $pattern;
             $params[':search_desc'] = $pattern;
             $params[':search_slug'] = $pattern;
         }
 
-        $sql .= " ORDER BY created_at DESC LIMIT :limit OFFSET :skip";
+        // Total baris yang cocok dengan pencarian/filter, dihitung di server
+        // supaya klien tahu total halaman tanpa menarik semua data.
+        $countStmt = $db->prepare("SELECT COUNT(*) AS total FROM interactions" . $where);
+        foreach ($params as $k => $v) {
+            $countStmt->bindValue($k, $v);
+        }
+        $countStmt->execute();
+        $total = (int)($countStmt->fetch()['total'] ?? 0);
 
-        $stmt = $db->prepare($sql);
+        $stmt = $db->prepare(
+            "SELECT * FROM interactions" . $where .
+            " ORDER BY created_at DESC LIMIT :limit OFFSET :skip"
+        );
         foreach ($params as $k => $v) {
             $stmt->bindValue($k, $v);
         }
-        $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
-        $stmt->bindValue(':skip', $skip, PDO::PARAM_INT);
+        $stmt->bindValue(':limit', $paging['limit'], PDO::PARAM_INT);
+        $stmt->bindValue(':skip', $paging['skip'], PDO::PARAM_INT);
         $stmt->execute();
 
         $interactions = array_map([Interaction::class, 'format'], $stmt->fetchAll());
-        ApiResponse::json($interactions, 200);
+        Pagination::respond($interactions, $total, $paging);
     }
 
     /**
@@ -214,16 +234,20 @@ class InteractionController {
             ApiResponse::error("Akses ditolak. Hanya pembuat link atau Administrator yang dapat melihat tanggapan.", 403);
         }
 
-        $skip = max(0, (int)($_GET['skip'] ?? 0));
-        $limit = max(1, min(1000, (int)($_GET['limit'] ?? 200)));
+        $paging = Pagination::parse($_GET, 200, 1000);
 
-        $rawResponses = ResponseModel::getByInteraction($db, $id, $skip, $limit);
+        ResponseModel::ensureTablesExist($db);
+        $countStmt = $db->prepare("SELECT COUNT(*) AS total FROM responses WHERE interaction_id = :interaction_id");
+        $countStmt->execute([':interaction_id' => $id]);
+        $total = (int)($countStmt->fetch()['total'] ?? 0);
+
+        $rawResponses = ResponseModel::getByInteraction($db, $id, $paging['skip'], $paging['limit']);
 
         // Terapkan filter privasi identitas
         $responses = array_map(function($r) use ($currentUser, $interaction) {
             return ResponseModel::formatWithPrivacy($r, $currentUser, $interaction);
         }, $rawResponses);
 
-        ApiResponse::json($responses, 200);
+        Pagination::respond($responses, $total, $paging);
     }
 }

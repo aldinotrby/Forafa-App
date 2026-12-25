@@ -10,6 +10,7 @@ require_once __DIR__ . '/../models/Interaction.php';
 require_once __DIR__ . '/../models/Response.php';
 require_once __DIR__ . '/../models/Notification.php';
 require_once __DIR__ . '/../utils/Response.php';
+require_once __DIR__ . '/../utils/Pagination.php';
 require_once __DIR__ . '/../middlewares/AuthMiddleware.php';
 require_once __DIR__ . '/../middlewares/InputPolicyMiddleware.php';
 require_once __DIR__ . '/../config/database.php';
@@ -23,16 +24,20 @@ class ResponseController {
         $currentUser = AuthMiddleware::authenticate();
 
         $interactionId = !empty($_GET['interaction_id']) ? trim($_GET['interaction_id']) : null;
+        $kind = !empty($_GET['kind']) ? trim($_GET['kind']) : null;
         $status = !empty($_GET['status']) ? trim($_GET['status']) : null;
         $identityStatus = !empty($_GET['identity_status']) ? trim($_GET['identity_status']) : null;
         $search = !empty($_GET['search']) ? trim($_GET['search']) : (!empty($_GET['q']) ? trim($_GET['q']) : null);
-        $skip = max(0, (int)($_GET['skip'] ?? 0));
-        $limit = max(1, min(1000, (int)($_GET['limit'] ?? 500)));
+        // Mode baru: ?page=1&limit=10 -> {data, pagination{total,total_pages}}.
+        // Tanpa page, mode lama ?skip=0&limit=500 -> array polos.
+        $paging = Pagination::parse($_GET, 500, 1000);
 
         $db = Database::getConnection();
         ResponseModel::ensureTablesExist($db);
 
-        // 1. Single interaction requested
+        $where = " WHERE 1=1";
+        $params = [];
+
         if ($interactionId !== null) {
             $interaction = Interaction::findById($db, $interactionId);
             if (!$interaction) {
@@ -44,111 +49,71 @@ class ResponseController {
                 ApiResponse::error("Akses ditolak. Anda bukan pembuat link interaksi ini.", 403);
             }
 
-            $sql = "
-                SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
-                       COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
-                FROM responses r
-                LEFT JOIN response_identities ri ON ri.response_id = r.id
-                WHERE r.interaction_id = :interaction_id
-            ";
-            $params = [':interaction_id' => $interactionId];
-
-            if ($status !== null) {
-                $sql .= " AND r.status = :status";
-                $params[':status'] = $status;
-            }
-            if ($identityStatus !== null) {
-                $sql .= " AND COALESCE(r.identity_status, 'verified') = :identity_status";
-                $params[':identity_status'] = $identityStatus;
-            }
-            if ($search !== null) {
-                $sql .= " AND (LOWER(r.message) LIKE :search_message OR LOWER(ri.name) LIKE :search_name OR LOWER(r.choice) LIKE :search_choice)";
-                $pattern = '%' . strtolower($search) . '%';
-                $params[':search_message'] = $pattern;
-                $params[':search_name'] = $pattern;
-                $params[':search_choice'] = $pattern;
-            }
-
-            $sql .= " ORDER BY r.created_at DESC LIMIT :limit OFFSET :skip";
-            $stmt = $db->prepare($sql);
-            foreach ($params as $k => $v) {
-                $stmt->bindValue($k, $v);
-            }
-            $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
-            $stmt->bindValue(':skip', $skip, PDO::PARAM_INT);
-            $stmt->execute();
-
-            $rawRows = $stmt->fetchAll();
-            $responses = array_map(function($r) use ($currentUser, $interaction) {
-                return ResponseModel::formatWithPrivacy($r, $currentUser, $interaction);
-            }, $rawRows);
-
-            ApiResponse::json($responses, 200);
+            $where .= " AND r.interaction_id = :interaction_id";
+            $params[':interaction_id'] = $interactionId;
+        } elseif ($currentUser['role'] !== 'Administrator') {
+            // Pengguna biasa hanya melihat respons untuk interaksinya sendiri.
+            // Dulu daftar id interaksi ditarik dulu (maks 5000) lalu IN (...);
+            // sekarang cukup JOIN dan filter owner di SQL.
+            $where .= " AND i.owner_id = :owner_id";
+            $params[':owner_id'] = $currentUser['id'];
         }
 
-        // 2. All interactions allowed for the user
-        $interactionMap = [];
-        if ($currentUser['role'] === 'Administrator') {
-            $allInteractions = Interaction::getAll($db, null, 0, 5000);
-            foreach ($allInteractions as $i) {
-                $interactionMap[$i['id']] = $i;
-            }
-            $ids = array_column($allInteractions, 'id');
-        } else {
-            $userInteractions = Interaction::getByOwner($db, $currentUser['id'], null, 0, 5000);
-            foreach ($userInteractions as $i) {
-                $interactionMap[$i['id']] = $i;
-            }
-            $ids = array_column($userInteractions, 'id');
+        if ($kind !== null) {
+            $where .= " AND i.kind = :kind";
+            $params[':kind'] = $kind;
         }
-
-        if (empty($ids)) {
-            ApiResponse::json([], 200);
-        }
-
-        $placeholders = implode(',', array_fill(0, count($ids), '?'));
-        $sql = "
-            SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
-                   COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous
-            FROM responses r
-            LEFT JOIN response_identities ri ON ri.response_id = r.id
-            WHERE r.interaction_id IN ($placeholders)
-        ";
-        $params = $ids;
-
         if ($status !== null) {
-            $sql .= " AND r.status = ?";
-            $params[] = $status;
+            $where .= " AND r.status = :status";
+            $params[':status'] = $status;
         }
         if ($identityStatus !== null) {
-            $sql .= " AND COALESCE(r.identity_status, 'verified') = ?";
-            $params[] = $identityStatus;
+            $where .= " AND COALESCE(r.identity_status, 'verified') = :identity_status";
+            $params[':identity_status'] = $identityStatus;
         }
         if ($search !== null) {
-            $sql .= " AND (LOWER(r.message) LIKE ? OR LOWER(ri.name) LIKE ? OR LOWER(r.choice) LIKE ?)";
-            $term = '%' . strtolower($search) . '%';
-            $params[] = $term;
-            $params[] = $term;
-            $params[] = $term;
+            $where .= " AND (LOWER(r.message) LIKE :search_message ESCAPE '!' OR LOWER(ri.name) LIKE :search_name ESCAPE '!' OR LOWER(r.choice) LIKE :search_choice ESCAPE '!')";
+            $pattern = Pagination::likePattern($search);
+            $params[':search_message'] = $pattern;
+            $params[':search_name'] = $pattern;
+            $params[':search_choice'] = $pattern;
         }
 
-        $sql .= " ORDER BY r.created_at DESC LIMIT ? OFFSET ?";
-        $stmt = $db->prepare($sql);
-        $idx = 1;
-        foreach ($params as $val) {
-            $stmt->bindValue($idx++, $val, PDO::PARAM_STR);
+        $from = "
+            FROM responses r
+            JOIN interactions i ON i.id = r.interaction_id
+            LEFT JOIN response_identities ri ON ri.response_id = r.id
+        ";
+
+        // Total baris yang cocok dengan pencarian/filter, dihitung di server
+        // supaya klien tahu total halaman tanpa menarik semua data.
+        $countStmt = $db->prepare("SELECT COUNT(*) AS total" . $from . $where);
+        foreach ($params as $k => $v) {
+            $countStmt->bindValue($k, $v);
         }
-        $stmt->bindValue($idx++, $limit, PDO::PARAM_INT);
-        $stmt->bindValue($idx++, $skip, PDO::PARAM_INT);
+        $countStmt->execute();
+        $total = (int)($countStmt->fetch()['total'] ?? 0);
+
+        $stmt = $db->prepare(
+            "SELECT r.*, ri.name AS identity_name, ri.identity_provider, ri.verification_status,
+                    COALESCE(r.is_anonymous, ri.is_anonymous, 0) AS is_anonymous,
+                    i.owner_id AS interaction_owner_id"
+            . $from . $where .
+            " ORDER BY r.created_at DESC LIMIT :limit OFFSET :skip"
+        );
+        foreach ($params as $k => $v) {
+            $stmt->bindValue($k, $v);
+        }
+        $stmt->bindValue(':limit', $paging['limit'], PDO::PARAM_INT);
+        $stmt->bindValue(':skip', $paging['skip'], PDO::PARAM_INT);
         $stmt->execute();
 
-        $rawRows = $stmt->fetchAll();
-        $responses = array_map(function($r) use ($currentUser, $interactionMap) {
-            $interaction = $interactionMap[$r['interaction_id']] ?? null;
+        $responses = array_map(function($r) use ($currentUser) {
+            $interaction = ['owner_id' => $r['interaction_owner_id'] ?? null];
             return ResponseModel::formatWithPrivacy($r, $currentUser, $interaction);
-        }, $rawRows);
+        }, $stmt->fetchAll());
 
-        ApiResponse::json($responses, 200);
+        Pagination::respond($responses, $total, $paging);
     }
 
     /**
@@ -219,14 +184,17 @@ class ResponseController {
     public static function mine(): void {
         $currentUser = AuthMiddleware::authenticate();
 
-        $skip = max(0, (int)($_GET['skip'] ?? 0));
-        $limit = max(1, min(500, (int)($_GET['limit'] ?? 200)));
+        $paging = Pagination::parse($_GET, 200, 500);
 
         $db = Database::getConnection();
         ResponseModel::ensureTablesExist($db);
 
-        $responses = ResponseModel::getByUser($db, $currentUser['id'], $skip, $limit);
-        ApiResponse::json($responses, 200);
+        $countStmt = $db->prepare("SELECT COUNT(*) AS total FROM responses WHERE user_id = :user_id");
+        $countStmt->execute([':user_id' => $currentUser['id']]);
+        $total = (int)($countStmt->fetch()['total'] ?? 0);
+
+        $responses = ResponseModel::getByUser($db, $currentUser['id'], $paging['skip'], $paging['limit']);
+        Pagination::respond($responses, $total, $paging);
     }
 
     /**

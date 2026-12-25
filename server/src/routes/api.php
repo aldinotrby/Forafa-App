@@ -113,6 +113,12 @@ function registerApiRoutes(Router $router): void {
         $router->post("{$p}/notifications/{id}/read", [NotificationController::class, 'markRead']);
 
         // --------------------------------------------------------------------------
+        // Media Routes (Cloudinary signed upload & destroy, Tugas 5)
+        // --------------------------------------------------------------------------
+        $router->post("{$p}/media/sign", [MediaController::class, 'signUpload']);
+        $router->delete("{$p}/media", [MediaController::class, 'destroy']);
+
+        // --------------------------------------------------------------------------
         // Analytics & Overview Routes
         // --------------------------------------------------------------------------
         $router->get("{$p}/analytics/overview", [AnalyticsController::class, 'overview']);

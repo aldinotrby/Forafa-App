@@ -36,7 +36,8 @@ export function MediaUpload({ type, userId, onUpload, currentUrl, label }: Media
 
       if (result.success && result.url) {
         const asset: MediaAsset = {
-          id: generateMediaId(type, userId),
+          id: result.publicId || generateMediaId(type, userId),
+          publicId: result.publicId,
           url: result.url,
           type,
           uploadedAt: new Date().toISOString(),
@@ -79,7 +80,7 @@ export function MediaUpload({ type, userId, onUpload, currentUrl, label }: Media
           <input
             ref={inputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             onChange={handleFileSelect}
             disabled={uploading}
             className="hidden"

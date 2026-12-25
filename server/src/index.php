@@ -9,6 +9,22 @@ error_reporting(E_ALL);
 ini_set('display_errors', '0');
 
 require_once __DIR__ . '/config/config.php';
+
+// Sentry error logging (Tugas 7): aktif hanya bila SENTRY_DSN diisi di .env /
+// variabel lingkungan hosting. DSN tidak pernah ditulis di kode.
+$sentryAutoload = __DIR__ . '/../vendor/autoload.php';
+if (file_exists($sentryAutoload)) {
+    require_once $sentryAutoload;
+}
+$sentryDsn = env('SENTRY_DSN', '');
+if (is_string($sentryDsn) && $sentryDsn !== '' && class_exists(\Sentry\SentrySdk::class)) {
+    \Sentry\init([
+        'dsn' => $sentryDsn,
+        'environment' => (string) env('SENTRY_ENVIRONMENT', env('APP_ENV', 'development')),
+        'traces_sample_rate' => (float) env('SENTRY_TRACES_SAMPLE_RATE', '0.0'),
+        'send_default_pii' => false,
+    ]);
+}
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/models/Session.php';
 require_once __DIR__ . '/models/User.php';

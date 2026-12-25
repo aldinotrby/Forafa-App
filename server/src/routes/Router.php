@@ -79,6 +79,11 @@ class Router {
                     // detail DB / path file) dikirim ke client. Sekarang
                     // hanya pesan generik yang dikirim; detailnya dicatat
                     // di error log server untuk debugging.
+                    // Kirim detail galat ke Sentry (bila aktif) sebelum
+                    // respons 500 generik dikirim ke client.
+                    if (class_exists(\Sentry\SentrySdk::class)) {
+                        \Sentry\captureException($e);
+                    }
                     error_log('Forafa-App 500 ' . $route['method'] . ' ' . $route['pattern'] . ': ' . $e->getMessage());
                     ApiResponse::error("Terjadi kesalahan internal pada server.", 500);
                 }

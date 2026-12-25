@@ -644,8 +644,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setDataSource('server')
       return true
     }
-    const timers = [0, 800, 2000, 5000].map((ms) => setTimeout(() => {
-      void loadFromApi().then((ok) => { if (!ok && !cancelled) setDataSource('lokal') })
+    // Jendela coba ulang harus lebih panjang dari latensi login backend
+    // produksi (teramati belasan detik): token yang tiba sesudah jendela
+    // habis membuat workspace selamanya mengklaim sumber lokal padahal
+    // sesi server ada. Berhenti mencoba begitu satu muatan berhasil.
+    let loaded = false
+    const timers = [0, 800, 2000, 5000, 10000, 20000, 35000].map((ms) => setTimeout(() => {
+      if (loaded || cancelled) return
+      void loadFromApi().then((ok) => {
+        if (ok) loaded = true
+        else if (!cancelled && ms === 35000) setDataSource('lokal')
+      })
     }, ms))
     return () => { cancelled = true; timers.forEach(clearTimeout) }
   }, [sessionId])

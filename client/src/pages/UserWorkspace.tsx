@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { addDays, isCappedKind, linkMaxEndDate, MAX_LINK_DAYS, useStore, type Interaction, type Kind, type Response, type Status, type VoteQuestion } from '../services/store'
 import { useDebouncedValue } from '../services/debounce'
+import type { UserStats } from '../services/serverQuery'
 import { loadSeenResponseIds, markResponseSeen, markResponsesSeen } from '../services/ownerNotifications'
 import { MediaUpload } from '../components/MediaUpload'
 import { SessionStatus } from '../components/SessionStatus'
@@ -130,7 +131,7 @@ function useMine(effectiveUserId: string) {
 function Listing({ nav, onOpen, onCreate, effectiveUserId, targetUsername, seenIds, adminView }: {
   nav: Nav; onOpen: (id: string) => void; onCreate: (k: Kind) => void; effectiveUserId: string; targetUsername?: string; seenIds: string[]; adminView?: boolean
 }) {
-  const { user, interactions, dataSource, demoMode } = useStore()
+  const { user, interactions, dataSource, demoMode, queryInteractions, fetchUserStats } = useStore()
   const { mine, resp } = useMine(effectiveUserId)
   const kind = nav === 'home' || nav === 'flow' || nav === 'notif' || nav === 'profil' ? null : nav
   // Pencarian debounced + filter jenis/status + paginasi daftar link (Tugas 5).
@@ -148,8 +149,50 @@ function Listing({ nav, onOpen, onCreate, effectiveUserId, targetUsername, seenI
   const PER_PAGE = 6
   const pages = Math.max(1, Math.ceil(list.length / PER_PAGE))
   const cur = Math.min(page, pages - 1)
-  const visible = list.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE)
-  const count = (k: Kind) => mine.filter((i) => i.kind === k).length
+  const localVisible = list.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE)
+  // Daftar server-side: pencarian debounced, filter jenis/status aktif,
+  // dan paginasi dikerjakan backend (search/kind/active/page/limit),
+  // bukan menyaring hasil muat-awal limit=500 di klien. Mode page
+  // mengembalikan total + total_pages dari COUNT(*) server. Bila
+  // server tidak terjangkau
+  // (queryInteractions null) daftar lokal di atas tetap dipakai.
+  // Tampilan admin ("melihat sebagai") tetap lokal: endpoint daftar
+  // milik pemanggilnya, bukan milik pengguna yang sedang dilihat.
+  const [serverPage, setServerPage] = useState<{ rows: Interaction[]; total: number; totalPages: number; hasNext: boolean } | null>(null)
+  const [serverStats, setServerStats] = useState<UserStats | null>(null)
+  const serverList = dataSource === 'server' && !adminView
+  useEffect(() => {
+    if (!serverList) { setServerPage(null); return }
+    let cancelled = false
+    void queryInteractions({
+      search: debouncedQ,
+      kind: kind ?? (kindFilter === 'Semua' ? null : kindFilter),
+      active: activeFilter === 'Semua' ? null : activeFilter === 'Aktif',
+      limit: PER_PAGE,
+      page: page + 1,
+    }).then((result) => { if (!cancelled) setServerPage(result) })
+    return () => { cancelled = true }
+    // queryInteractions berubah identitas tiap render store; pemicu
+    // yang bermakna adalah kata kunci/filter/halaman di bawah ini.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverList, debouncedQ, kind, kindFilter, activeFilter, page])
+  useEffect(() => {
+    if (!serverList || kind) return
+    let cancelled = false
+    void fetchUserStats().then((stats) => { if (!cancelled && stats) setServerStats(stats) })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverList, kind])
+  const visible = serverPage ? serverPage.rows : localVisible
+  const hasNextPage = serverPage ? serverPage.hasNext : cur < pages - 1
+  const listEmpty = serverPage ? serverPage.rows.length === 0 : list.length === 0
+  // Statistik dasbor dari agregat server (/analytics/user-stats) bila
+  // tersedia, supaya tidak menyusut mengikuti satu halaman daftar;
+  // tanpa server, hitungan lokal seluruh data tetap dipakai.
+  const count = (k: Kind) => serverStats && !adminView ? serverStats[k].interactions : mine.filter((i) => i.kind === k).length
+  const responseCount = (k: Kind) => serverStats && !adminView
+    ? serverStats[k].responses
+    : resp.filter((r) => interactions.find((i) => i.id === r.iid)?.kind === k).length
   const recent = [...resp].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 6)
   const findInteraction = (iid: string) => interactions.find((i) => i.id === iid)
 
@@ -183,7 +226,7 @@ function Listing({ nav, onOpen, onCreate, effectiveUserId, targetUsername, seenI
         <>
           <section className="grid gap-4 sm:grid-cols-3">
             {(Object.keys(KIND) as Kind[]).map((k) => {
-              const total = resp.filter((r) => interactions.find((i) => i.id === r.iid)?.kind === k).length
+              const total = responseCount(k)
               return (
                 <Card key={k} className={`p-5 ${KIND[k].soft} border-transparent`}>
                   <p className={`text-sm font-semibold ${KIND[k].text}`}>
@@ -241,9 +284,9 @@ function Listing({ nav, onOpen, onCreate, effectiveUserId, targetUsername, seenI
             <option>Semua</option><option>Aktif</option><option>Nonaktif</option>
           </select>
         </div>
-        {list.length === 0 && (
+        {listEmpty && (
           <Card className="p-10 text-center text-sm text-mute">
-            {base.length === 0
+            {!serverPage && base.length === 0
               ? 'Belum ada interaksi. Buat yang pertama untuk mendapatkan public link.'
               : 'Tidak ada interaksi yang cocok dengan pencarian dan filter ini.'}
           </Card>
@@ -268,12 +311,14 @@ function Listing({ nav, onOpen, onCreate, effectiveUserId, targetUsername, seenI
             )
           })}
         </div>
-        {pages > 1 && (
+        {(page > 0 || hasNextPage) && (
           <div className="flex items-center justify-between text-sm text-mute">
-            <span>Halaman {cur + 1} dari {pages} · {list.length} interaksi</span>
+            <span>{serverPage
+              ? `Halaman ${page + 1} dari ${Math.max(1, serverPage.totalPages)} · ${serverPage.total} interaksi dari server`
+              : `Halaman ${cur + 1} dari ${pages} · ${list.length} interaksi`}</span>
             <div className="flex gap-2">
-              <Btn variant="ghost" disabled={cur === 0} onClick={() => setPage(cur - 1)}>Sebelumnya</Btn>
-              <Btn variant="ghost" disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)}>Berikutnya</Btn>
+              <Btn variant="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Sebelumnya</Btn>
+              <Btn variant="ghost" disabled={!hasNextPage} onClick={() => setPage(page + 1)}>Berikutnya</Btn>
             </div>
           </div>
         )}

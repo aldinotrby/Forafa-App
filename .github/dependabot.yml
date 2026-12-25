@@ -1,0 +1,18 @@
+# Dependabot (Tugas 7): pemeriksaan & pembaruan keamanan pustaka mingguan.
+# Dependabot Alerts dan Security Updates diaktifkan di
+# Settings > Code security and analysis oleh pemilik repositori.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /client
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies, security]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies, security]

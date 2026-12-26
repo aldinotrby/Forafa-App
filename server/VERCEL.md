@@ -10,7 +10,9 @@ komunitas `vercel-php` (PHP 8.3), tanpa mengubah perilaku API.
 3. **Framework Preset**: Other (jangan Vite/Next). Build Command dan
    Output Directory dikosongkan.
 4. Branch produksi diarahkan ke cabang yang memuat konfigurasi ini
-   (Settings → Git → Production Branch) sampai konfigurasi masuk `main`.
+   sampai konfigurasi masuk `main`. Pada proyek Vercel `forafa-api`,
+   Production Branch diarahkan ke `feat/server-vercel-php`
+   (Settings → Environments → Production → Branch Tracking).
 5. Isi Environment Variables (Production), lalu **Deploy**.
 
 Konfigurasi ada di `vercel.json` (semua path di-rewrite ke

@@ -3,6 +3,7 @@ import { disableGoogleAutoSelect, type GoogleProfile } from './googleAuth'
 import { BIO_MAX_LENGTH, PROFILE_CHANGE_COOLDOWN_MS, bioLength } from './profile'
 import { checkPasswordRequirements, PASSWORD_REQUIREMENTS_MESSAGE } from './passwordStrength'
 import { demoRequested, interactionFromApi, mergeById, responseFromApi, type DataSource } from './integration'
+import { buildInteractionResponsesPath, buildInteractionsPath, fetchAllPages, INITIAL_INTERACTIONS_PAGE_SIZE, mapWithConcurrency, parsePageEnvelope, parseUserStats, RESPONSE_LOAD_CONCURRENCY, shouldSurfaceWriteError, writeErrorMessage, type InteractionsQuery, type UserStats, parseInteractionsPage } from './serverQuery'
 
 export type Kind = 'vote' | 'feedback' | 'anon'
 export type Status = 'Baru' | 'Dibaca' | 'Diproses' | 'Selesai'
@@ -191,6 +192,23 @@ interface Store {
   enableDemo: () => void
   /** Sumber data workspace terakhir: server, lokal, atau sedang memuat. */
   dataSource: DataSource
+  /**
+   * Pesan kegagalan sinkronisasi operasi tulis terakhir (422/502/
+   * jaringan), ditampilkan sebagai banner yang bisa ditutup. null
+   * berarti tidak ada kegagalan yang belum dibaca pengguna.
+   */
+  syncError: string | null
+  clearSyncError: () => void
+  /**
+   * Satu halaman daftar interaksi dari query server-side
+   * (search/kind/active/page/limit). Mengembalikan null bila tidak ada
+   * sesi server atau permintaan gagal — pemanggil jatuh kembali ke
+   * daftar lokal. Baris hasil ikut digabung ke store supaya halaman
+   * detailnya bisa dibuka.
+   */
+  queryInteractions: (q: InteractionsQuery) => Promise<import('./serverQuery').InteractionsPage<Interaction> | null>
+  /** Agregat statistik dasbor dari server; null bila tidak tersedia. */
+  fetchUserStats: () => Promise<UserStats | null>
 }
 
 const Ctx = createContext<Store>(null as never)
@@ -419,6 +437,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // sendiri, bukan mock. Data lokal yang sudah ada tidak disentuh.
   const [demoMode, setDemoMode] = useState(() => demoRequested(location.search, localStorage.getItem('fa_demo')))
   const [dataSource, setDataSource] = useState<DataSource>('lokal')
+  const [syncError, setSyncError] = useState<string | null>(null)
   const [users, setUsers] = useState<User[]>(() => load('fa_users', demoMode ? seedUsers : []))
   const [sessionId, setSessionId] = useState<string | null>(() => load('fa_session', null, sessionStorage))
   const [session, setSession] = useState<SessionInfo | null>(() => load('fa_session_info', null, sessionStorage))
@@ -597,37 +616,82 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const loadFromApi = async (): Promise<boolean> => {
       if (!sessionStorage.getItem('fa_token')) return false
       setDataSource('memuat')
-      const res = await apiCall('/interactions?limit=500')
-      if (!res || !res.ok) return false
-      const rows = await res.json().catch(() => null)
-      if (!Array.isArray(rows) || cancelled) return false
+      // Muat awal ini untuk detail, notifikasi, dan respons pemilik.
+      // Pencarian/filter/paginasi daftar TIDAK lagi bergantung padanya:
+      // Listing memakai query server-side per halaman (queryInteractions)
+      // dan statistik dasbor memakai agregat /analytics/user-stats.
+      // Tidak ada lagi satu permintaan ber-limit raksasa: daftar link
+      // diikuti halaman demi halaman (page/limit/total_pages server,
+      // halaman lanjutan paralel terbatas), lalu respons tiap link
+      // dimuat paralel dengan konkurensi terbatas — bukan berurutan
+      // satu per satu — dan tiap link mengikuti paginasi responsnya
+      // sendiri. Link yang responsnya gagal dimuat dilewati (data
+      // lokalnya tetap tampil), sama seperti perilaku sebelumnya.
+      const rows = await fetchAllPages(async (page) => {
+        const res = await apiCall(buildInteractionsPath({ limit: INITIAL_INTERACTIONS_PAGE_SIZE, page }))
+        if (!res || !res.ok) return null
+        return parseInteractionsPage<unknown>(await res.json().catch(() => null))
+      }, RESPONSE_LOAD_CONCURRENCY)
+      if (!rows || cancelled) return false
       const serverInteractions = rows
         .map((r) => interactionFromApi(r, sessionId))
         .filter((x): x is Interaction => x !== null)
-      const serverResponses: Response[] = []
-      for (const it of serverInteractions) {
-        const rr = await apiCall(`/interactions/${encodeURIComponent(it.id)}/responses?limit=500`)
-        if (!rr || !rr.ok) continue
-        const list = await rr.json().catch(() => null)
-        const arr = Array.isArray(list) ? list : Array.isArray(list?.data) ? list.data : []
-        for (const row of arr) {
-          const parsed = responseFromApi(row)
-          if (parsed) serverResponses.push(parsed)
-        }
-      }
+      const responsesPerLink = await mapWithConcurrency(
+        serverInteractions,
+        RESPONSE_LOAD_CONCURRENCY,
+        async (it): Promise<Response[]> => {
+          const linkRows = await fetchAllPages(async (page) => {
+            const rr = await apiCall(buildInteractionResponsesPath(it.id, page))
+            if (!rr || !rr.ok) return null
+            return parsePageEnvelope<unknown>(await rr.json().catch(() => null))
+          })
+          if (!linkRows) return []
+          return linkRows
+            .map((row) => responseFromApi(row))
+            .filter((x): x is Response => x !== null)
+        },
+      )
+      const serverResponses = responsesPerLink.flat()
       if (cancelled) return true
       setInteractions((prev) => mergeById(prev, serverInteractions))
       setResponses((prev) => mergeById(prev, serverResponses))
       setDataSource('server')
       return true
     }
-    const timers = [0, 800, 2000, 5000].map((ms) => setTimeout(() => {
-      void loadFromApi().then((ok) => { if (!ok && !cancelled) setDataSource('lokal') })
+    // Jendela coba ulang harus lebih panjang dari latensi login backend
+    // produksi (teramati belasan detik): token yang tiba sesudah jendela
+    // habis membuat workspace selamanya mengklaim sumber lokal padahal
+    // sesi server ada. Berhenti mencoba begitu satu muatan berhasil.
+    let loaded = false
+    const timers = [0, 800, 2000, 5000, 10000, 20000, 35000].map((ms) => setTimeout(() => {
+      if (loaded || cancelled) return
+      void loadFromApi().then((ok) => {
+        if (ok) loaded = true
+        else if (!cancelled && ms === 35000) setDataSource('lokal')
+      })
     }, ms))
     return () => { cancelled = true; timers.forEach(clearTimeout) }
   }, [sessionId])
 
   const store = useMemo<Store>(() => {
+    /**
+     * Periksa hasil operasi tulis ke server dan tampilkan kegagalannya.
+     * Sebelumnya hasil apiCall tulis diabaikan (best-effort senyap),
+     * sehingga penolakan 422 tampil seperti berhasil padahal data hanya
+     * ada lokal. Tanpa token server (mode lokal/demo yang sah) kegagalan
+     * tetap senyap — lihat shouldSurfaceWriteError.
+     */
+    const reportWrite = async (action: string, pending: Promise<Awaited<ReturnType<typeof fetch>> | null>): Promise<void> => {
+      if (!shouldSurfaceWriteError(Boolean(sessionStorage.getItem('fa_token')))) return
+      const res = await pending
+      if (res?.ok) return
+      const body = res ? await res.json().catch(() => null) : null
+      setSyncError(writeErrorMessage(action, res ? res.status : null, body))
+    }
+    const writeCall = (action: string, path: string, options: RequestInit = {}): void => {
+      void reportWrite(action, apiCall(path, options))
+    }
+
     const user = users.find((u) => u.id === sessionId) ?? null
     const startSession = (u: User) => {
       setSessionId(u.id)
@@ -644,6 +708,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       sessionHistory,
       demoMode,
       dataSource,
+      syncError,
+      clearSyncError: () => setSyncError(null),
+      queryInteractions: async (q) => {
+        if (!sessionStorage.getItem('fa_token') || !sessionId) return null
+        const res = await apiCall(buildInteractionsPath(q))
+        if (!res || !res.ok) return null
+        const parsed = parseInteractionsPage<unknown>(await res.json().catch(() => null))
+        if (!parsed) return null
+        const mapped = parsed.rows
+          .map((r) => interactionFromApi(r, sessionId))
+          .filter((x): x is Interaction => x !== null)
+        setInteractions((prev) => mergeById(prev, mapped))
+        return { ...parsed, rows: mapped }
+      },
+      fetchUserStats: async () => {
+        if (!sessionStorage.getItem('fa_token')) return null
+        const res = await apiCall('/analytics/user-stats')
+        if (!res || !res.ok) return null
+        return parseUserStats(await res.json().catch(() => null))
+      },
       enableDemo: () => {
         try { localStorage.setItem('fa_demo', '1') } catch { /* abaikan */ }
         setDemoMode(true)
@@ -758,7 +842,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Sinkronisasi ke backend (PATCH /users/{id} menegakkan aturan
         // yang sama: cooldown 7 hari, bio maks. 160 karakter, dan ganti
         // email wajib token verifikasi OTP bila SMTP dikonfigurasi).
-        apiCall(`/users/${me.id}`, {
+        writeCall('Penyimpanan profil', `/users/${me.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
             ...(applied.username ? { username: applied.username } : {}),
@@ -780,7 +864,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setUsers((p) => p.map((u) => (u.id === me.id ? { ...u, password: newPassword } : u)))
 
         // Sinkronisasi ke backend (wajib menyertakan password lama).
-        apiCall(`/users/${me.id}`, {
+        writeCall('Penggantian password', `/users/${me.id}`, {
           method: 'PATCH',
           body: JSON.stringify({ password: newPassword, current_password: currentPassword }),
         })
@@ -801,7 +885,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setSessionId(null)
 
         // Sinkronisasi ke backend (DELETE /users/{id} mengizinkan hapus akun sendiri).
-        apiCall(`/users/${me.id}`, { method: 'DELETE' })
+        writeCall('Penghapusan akun', `/users/${me.id}`, { method: 'DELETE' })
 
         return null
       },
@@ -830,7 +914,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             ...(verificationToken ? { email_verification_token: verificationToken } : {}),
           }),
         }).then(async (res) => {
-          if (!res || !res.ok) return
+          if (!res || !res.ok) {
+            void reportWrite('Pembuatan pengguna', Promise.resolve(res))
+            return
+          }
           try {
             const data = (await res.json()) as { id?: unknown }
             if (typeof data.id === 'string' && data.id !== u.id) {
@@ -851,7 +938,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setUsers((p) => p.map((u) => (u.id === id ? { ...u, ...patch } : u)))
 
         // Asynchronously update in backend
-        apiCall(`/users/${id}`, {
+        writeCall('Penyimpanan pengguna', `/users/${id}`, {
           method: 'PATCH',
           body: JSON.stringify(patch),
         })
@@ -866,7 +953,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (sessionId === id) setSessionId(null)
 
         // Asynchronously delete in backend
-        apiCall(`/users/${id}`, { method: 'DELETE' })
+        writeCall('Penghapusan pengguna', `/users/${id}`, { method: 'DELETE' })
       },
       addInteraction: (i, ownerIdOverride) => {
         const createdAt = new Date().toISOString()
@@ -886,7 +973,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setInteractions((p) => [n, ...p])
 
         // Asynchronously persist in backend
-        apiCall('/interactions', {
+        writeCall('Pembuatan link', '/interactions', {
           method: 'POST',
           body: JSON.stringify({
             kind: n.kind,
@@ -915,7 +1002,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setInteractions((p) => p.map((x) => (x.id === id ? { ...x, ...clamped } : x)))
 
         // Asynchronously update in backend
-        apiCall(`/interactions/${id}`, {
+        writeCall('Penyimpanan perubahan link', `/interactions/${id}`, {
           method: 'PATCH',
           body: JSON.stringify(clamped),
         })
@@ -925,7 +1012,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setResponses((p) => p.filter((x) => x.iid !== id))
 
         // Asynchronously delete in backend
-        apiCall(`/interactions/${id}`, { method: 'DELETE' })
+        writeCall('Penghapusan link', `/interactions/${id}`, { method: 'DELETE' })
       },
       submit: async (r, opts) => {
         const n: Response = { ...r, id: uid(), status: 'Baru', at: new Date().toISOString() }
@@ -976,7 +1063,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setResponses((p) => p.map((x) => (x.id === id ? { ...x, ...patch } : x)))
 
         // Asynchronously update in backend
-        apiCall(`/responses/${id}`, {
+        writeCall('Penyimpanan respons', `/responses/${id}`, {
           method: 'PATCH',
           body: JSON.stringify(patch),
         })
@@ -985,10 +1072,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setResponses((p) => p.filter((x) => x.id !== id))
 
         // Asynchronously delete in backend
-        apiCall(`/responses/${id}`, { method: 'DELETE' })
+        writeCall('Penghapusan respons', `/responses/${id}`, { method: 'DELETE' })
       },
     }
-  }, [users, sessionId, interactions, responses, session, presence, sessionHistory, demoMode, dataSource])
+  }, [users, sessionId, interactions, responses, session, presence, sessionHistory, demoMode, dataSource, syncError])
 
-  return <Ctx.Provider value={store}>{children}</Ctx.Provider>
+  return (
+    <Ctx.Provider value={store}>
+      {syncError && (
+        <div role="alert" className="fixed inset-x-3 top-3 z-50 mx-auto flex max-w-xl items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
+          <span className="flex-1">{syncError}</span>
+          <button type="button" aria-label="Tutup pesan galat" className="shrink-0 font-bold" onClick={() => setSyncError(null)}>✕</button>
+        </div>
+      )}
+      {children}
+    </Ctx.Provider>
+  )
 }

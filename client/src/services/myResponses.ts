@@ -1,4 +1,5 @@
 import type { Kind, Response, Status } from './store'
+import { buildMyResponsesPath, fetchAllPages, parsePageEnvelope } from './serverQuery'
 
 /**
  * Riwayat pengisi dari backend (`GET /responses/mine`).
@@ -36,13 +37,16 @@ export async function fetchMyResponses(signal?: AbortSignal): Promise<ServerResp
   }
   if (!token) return null
   try {
-    const res = await fetch(`${API_BASE}/responses/mine?limit=200`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal,
+    // Ikuti paginasi server (page/limit/total_pages) dengan ukuran
+    // halaman wajar, bukan satu permintaan ber-limit besar.
+    const rows = await fetchAllPages(async (page) => {
+      const res = await fetch(`${API_BASE}${buildMyResponsesPath(page)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal,
+      })
+      if (!res.ok) return null
+      return parsePageEnvelope<unknown>(await res.json().catch(() => null))
     })
-    if (!res.ok) return null
-    const body: unknown = await res.json().catch(() => null)
-    const rows = Array.isArray(body) ? body : Array.isArray((body as { data?: unknown } | null)?.data) ? (body as { data: unknown[] }).data : null
     if (!rows) return null
     return rows.map(normalizeServerResponse).filter((r): r is ServerResponseItem => r !== null)
   } catch {

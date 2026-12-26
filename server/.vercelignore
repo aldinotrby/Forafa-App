@@ -1,0 +1,12 @@
+# Berkas yang tidak boleh ikut terunggah ke deployment Vercel:
+# skrip setup/seed (setup.php menghapus semua tabel), skema database,
+# kredensial lokal, tes, dan artefak deployment kontainer.
+setup.php
+seed.php
+database.sql
+.env
+.env.example
+tests/
+forafa-be-server-fixes.patch
+Dockerfile
+.htaccess

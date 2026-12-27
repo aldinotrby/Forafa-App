@@ -3,6 +3,7 @@ import { disableGoogleAutoSelect, type GoogleProfile } from './googleAuth'
 import { BIO_MAX_LENGTH, PROFILE_CHANGE_COOLDOWN_MS, bioLength } from './profile'
 import { checkPasswordRequirements, PASSWORD_REQUIREMENTS_MESSAGE } from './passwordStrength'
 import { demoRequested, interactionFromApi, mergeById, responseFromApi, type DataSource } from './integration'
+import { enqueueWrite, isRetryableWriteStatus, loadWriteQueue, pendingWriteCount, processWriteQueue, saveWriteQueue } from './offlineQueue'
 import { buildInteractionResponsesPath, buildInteractionsPath, fetchAllPages, INITIAL_INTERACTIONS_PAGE_SIZE, mapWithConcurrency, parsePageEnvelope, parseUserStats, RESPONSE_LOAD_CONCURRENCY, shouldSurfaceWriteError, writeErrorMessage, type InteractionsQuery, type UserStats, parseInteractionsPage } from './serverQuery'
 
 export type Kind = 'vote' | 'feedback' | 'anon'
@@ -199,6 +200,12 @@ interface Store {
    */
   syncError: string | null
   clearSyncError: () => void
+  /**
+   * Jumlah operasi tulis milik pengguna ini yang menunggu di antrean
+   * retry offline (gagal jaringan/5xx, dicoba ulang otomatis saat
+   * online/berkala — lihat offlineQueue.ts, issue #61).
+   */
+  pendingWriteCount: number
   /**
    * Satu halaman daftar interaksi dari query server-side
    * (search/kind/active/page/limit). Mengembalikan null bila tidak ada
@@ -438,6 +445,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [demoMode, setDemoMode] = useState(() => demoRequested(location.search, localStorage.getItem('fa_demo')))
   const [dataSource, setDataSource] = useState<DataSource>('lokal')
   const [syncError, setSyncError] = useState<string | null>(null)
+  const [pendingWrites, setPendingWrites] = useState(0)
   const [users, setUsers] = useState<User[]>(() => load('fa_users', demoMode ? seedUsers : []))
   const [sessionId, setSessionId] = useState<string | null>(() => load('fa_session', null, sessionStorage))
   const [session, setSession] = useState<SessionInfo | null>(() => load('fa_session_info', null, sessionStorage))
@@ -604,6 +612,74 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [sessionId])
 
 
+  // --- Antrean retry offline operasi tulis (issue #61) --------------------
+  // Operasi tulis yang gagal jaringan/5xx disimpan persisten tanpa token
+  // (offlineQueue.ts) dan dikirim ulang di sini: saat provider dipasang,
+  // saat browser kembali online, dan berkala tiap 15 detik (backoff per
+  // item tetap dihormati processWriteQueue). Hanya item milik pengguna
+  // yang sedang login dan hanya bila ada token server — header
+  // Authorization diambil segar oleh apiCall dari sessionStorage, tidak
+  // pernah dari antrean. Item yang akhirnya ditolak permanen (4xx) atau
+  // kehabisan percobaan ditampilkan sebagai banner, tidak hilang senyap.
+  const flushingWritesRef = useRef(false)
+  useEffect(() => {
+    setPendingWrites(pendingWriteCount(loadWriteQueue(), sessionId))
+    if (!sessionId) return
+    let cancelled = false
+    const flush = async () => {
+      if (flushingWritesRef.current || cancelled) return
+      if (!sessionStorage.getItem('fa_token')) return
+      const snapshot = loadWriteQueue()
+      if (pendingWriteCount(snapshot, sessionId) === 0) return
+      flushingWritesRef.current = true
+      try {
+        const result = await processWriteQueue(snapshot, sessionId, async (item) => {
+          const res = await apiCall(item.path, {
+            method: item.method,
+            headers: { 'Idempotency-Key': item.id },
+            ...(item.body !== null ? { body: item.body } : {}),
+          })
+          if (!res) return null
+          return { status: res.status, body: await res.json().catch(() => null) }
+        })
+        // Gabungkan dengan antrean terkini: item yang masuk/berubah
+        // selama pengiriman berjalan tidak boleh tertimpa hasil putaran ini.
+        const current = loadWriteQueue()
+        const snapshotById = new Map(snapshot.map((q) => [q.id, q]))
+        const changedDuringFlush = current.filter((q) => {
+          const before = snapshotById.get(q.id)
+          return !before || before.body !== q.body || before.path !== q.path || before.method !== q.method
+        })
+        const changedIds = new Set(changedDuringFlush.map((q) => q.id))
+        const merged = [...result.queue.filter((q) => !changedIds.has(q.id)), ...changedDuringFlush]
+        saveWriteQueue(merged)
+        if (!cancelled) {
+          setPendingWrites(pendingWriteCount(merged, sessionId))
+          const firstDropped = result.dropped[0]
+          if (firstDropped) {
+            const base = writeErrorMessage(firstDropped.item.action, firstDropped.status, firstDropped.body)
+            setSyncError(
+              firstDropped.reason === 'exhausted'
+                ? `${base} Operasi ini sudah dicoba ulang berkali-kali dari antrean offline dan akhirnya dihentikan; periksa data Anda lalu simpan ulang bila perlu.`
+                : base,
+            )
+          }
+        }
+      } finally {
+        flushingWritesRef.current = false
+      }
+    }
+    void flush()
+    const timer = setInterval(() => void flush(), 15_000)
+    const onOnline = () => void flush()
+    window.addEventListener('online', onOnline)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      window.removeEventListener('online', onOnline)
+    }
+  }, [sessionId])
+
   // --- Muat link & respons pemilik dari REST API (Tugas 5) -----------------
   // Token backend didapat tak serempak setelah login, jadi pemuatan dicoba
   // beberapa kali dengan jeda pendek. Hasil server digabung per id (server
@@ -681,15 +757,50 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      * ada lokal. Tanpa token server (mode lokal/demo yang sah) kegagalan
      * tetap senyap — lihat shouldSurfaceWriteError.
      */
-    const reportWrite = async (action: string, pending: Promise<Awaited<ReturnType<typeof fetch>> | null>): Promise<void> => {
+    const reportWrite = async (
+      action: string,
+      pending: Promise<Awaited<ReturnType<typeof fetch>> | null>,
+      queueInput?: { path: string; method: string; body: string | null; dedupeKey?: string },
+    ): Promise<void> => {
       if (!shouldSurfaceWriteError(Boolean(sessionStorage.getItem('fa_token')))) return
       const res = await pending
       if (res?.ok) return
+      const status = res ? res.status : null
       const body = res ? await res.json().catch(() => null) : null
-      setSyncError(writeErrorMessage(action, res ? res.status : null, body))
+      // Gagal jaringan/5xx: simpan ke antrean retry offline (tanpa
+      // token; badan berrahasia seperti password ditolak enqueueWrite)
+      // dan beri tahu pengguna operasinya akan dicoba ulang otomatis,
+      // bukan hilang. Penolakan 4xx tetap banner seperti sebelumnya.
+      if (queueInput && isRetryableWriteStatus(status)) {
+        const queued = enqueueWrite(loadWriteQueue(), {
+          action,
+          path: queueInput.path,
+          method: queueInput.method,
+          body: queueInput.body,
+          ownerId: sessionId,
+          dedupeKey: queueInput.dedupeKey ?? null,
+          lastStatus: status,
+        })
+        if (queued) {
+          saveWriteQueue(queued)
+          const count = pendingWriteCount(queued, sessionId)
+          setPendingWrites(count)
+          setSyncError(
+            `${action} belum tersimpan di server (${status === null ? 'server tidak terjangkau' : `HTTP ${status}`}). ` +
+              `Operasi disimpan di antrean offline perangkat ini (${count} menunggu) dan akan dicoba ulang otomatis saat koneksi pulih. Data lokal Anda tidak hilang.`,
+          )
+          return
+        }
+      }
+      setSyncError(writeErrorMessage(action, status, body))
     }
-    const writeCall = (action: string, path: string, options: RequestInit = {}): void => {
-      void reportWrite(action, apiCall(path, options))
+    const writeCall = (action: string, path: string, options: RequestInit = {}, dedupeKey?: string): void => {
+      void reportWrite(action, apiCall(path, options), {
+        path,
+        method: options.method ?? 'GET',
+        body: typeof options.body === 'string' ? options.body : null,
+        dedupeKey,
+      })
     }
 
     const user = users.find((u) => u.id === sessionId) ?? null
@@ -710,6 +821,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       dataSource,
       syncError,
       clearSyncError: () => setSyncError(null),
+      pendingWriteCount: pendingWrites,
       queryInteractions: async (q) => {
         if (!sessionStorage.getItem('fa_token') || !sessionId) return null
         const res = await apiCall(buildInteractionsPath(q))
@@ -850,7 +962,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             ...(avatar !== undefined ? { avatar: avatar ?? null } : {}),
             ...(bio !== undefined ? { bio: applied.bio ?? null } : {}),
           }),
-        })
+        }, `user:${me.id}`)
 
         return null
       },
@@ -867,7 +979,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         writeCall('Penggantian password', `/users/${me.id}`, {
           method: 'PATCH',
           body: JSON.stringify({ password: newPassword, current_password: currentPassword }),
-        })
+        }, `user:${me.id}`)
 
         return null
       },
@@ -885,7 +997,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setSessionId(null)
 
         // Sinkronisasi ke backend (DELETE /users/{id} mengizinkan hapus akun sendiri).
-        writeCall('Penghapusan akun', `/users/${me.id}`, { method: 'DELETE' })
+        writeCall('Penghapusan akun', `/users/${me.id}`, { method: 'DELETE' }, `user:${me.id}`)
 
         return null
       },
@@ -941,7 +1053,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         writeCall('Penyimpanan pengguna', `/users/${id}`, {
           method: 'PATCH',
           body: JSON.stringify(patch),
-        })
+        }, `user:${id}`)
 
         return null
       },
@@ -953,7 +1065,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (sessionId === id) setSessionId(null)
 
         // Asynchronously delete in backend
-        writeCall('Penghapusan pengguna', `/users/${id}`, { method: 'DELETE' })
+        writeCall('Penghapusan pengguna', `/users/${id}`, { method: 'DELETE' }, `user:${id}`)
       },
       addInteraction: (i, ownerIdOverride) => {
         const createdAt = new Date().toISOString()
@@ -986,7 +1098,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             questions: n.questions,
             active: n.active,
           }),
-        })
+        }, `interaction-create:${n.slug}`)
 
         return n
       },
@@ -1005,14 +1117,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         writeCall('Penyimpanan perubahan link', `/interactions/${id}`, {
           method: 'PATCH',
           body: JSON.stringify(clamped),
-        })
+        }, `interaction:${id}`)
       },
       removeInteraction: (id) => {
         setInteractions((p) => p.filter((x) => x.id !== id))
         setResponses((p) => p.filter((x) => x.iid !== id))
 
         // Asynchronously delete in backend
-        writeCall('Penghapusan link', `/interactions/${id}`, { method: 'DELETE' })
+        writeCall('Penghapusan link', `/interactions/${id}`, { method: 'DELETE' }, `interaction:${id}`)
       },
       submit: async (r, opts) => {
         const n: Response = { ...r, id: uid(), status: 'Baru', at: new Date().toISOString() }
@@ -1066,16 +1178,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         writeCall('Penyimpanan respons', `/responses/${id}`, {
           method: 'PATCH',
           body: JSON.stringify(patch),
-        })
+        }, `response:${id}`)
       },
       removeResponse: (id) => {
         setResponses((p) => p.filter((x) => x.id !== id))
 
         // Asynchronously delete in backend
-        writeCall('Penghapusan respons', `/responses/${id}`, { method: 'DELETE' })
+        writeCall('Penghapusan respons', `/responses/${id}`, { method: 'DELETE' }, `response:${id}`)
       },
     }
-  }, [users, sessionId, interactions, responses, session, presence, sessionHistory, demoMode, dataSource, syncError])
+  }, [users, sessionId, interactions, responses, session, presence, sessionHistory, demoMode, dataSource, syncError, pendingWrites])
 
   return (
     <Ctx.Provider value={store}>
@@ -1083,6 +1195,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         <div role="alert" className="fixed inset-x-3 top-3 z-50 mx-auto flex max-w-xl items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
           <span className="flex-1">{syncError}</span>
           <button type="button" aria-label="Tutup pesan galat" className="shrink-0 font-bold" onClick={() => setSyncError(null)}>✕</button>
+        </div>
+      )}
+      {pendingWrites > 0 && (
+        <div role="status" className="fixed bottom-3 left-3 z-50 flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 shadow">
+          <span aria-hidden="true" className="inline-block h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+          {pendingWrites} perubahan menunggu terkirim — dicoba ulang otomatis saat online
         </div>
       )}
       {children}

@@ -1,5 +1,25 @@
 # Forafa-App
 
+[![CI](https://github.com/aldinotrby/Forafa-App/actions/workflows/ci.yml/badge.svg)](https://github.com/aldinotrby/Forafa-App/actions/workflows/ci.yml)
+[![CD](https://github.com/aldinotrby/Forafa-App/actions/workflows/cd.yml/badge.svg)](https://github.com/aldinotrby/Forafa-App/actions/workflows/cd.yml)
+
+Aplikasi online: https://forafa-app.vercel.app dan https://forafa.vercel.app
+API produksi: https://forafa-app-production.up.railway.app/api/v1
+Rilis: https://github.com/aldinotrby/Forafa-App/releases/tag/v1.0.0
+
+## Anggota Tim
+
+| Peran | Nama | GitHub |
+| --- | --- | --- |
+| Peran 1 — Frontend & Client | Aldino | aldinotrby |
+| Peran 2 — Backend & Database | Mukhammad Arya Maulana | AryaMaulana192 |
+| Peran 3 — DevOps & Keamanan | Fawwaz | FawwazMaulana |
+
+## Diagram ERD Final
+
+![ERD final 18 tabel](docs/database_schema.png)
+
+
 Panduan lengkap dan praktis untuk mengoperasikan serta menjalankan aplikasi **Forafa-App** (Frontend, Backend, dan Database MySQL) secara bersamaan di lingkungan lokal (*development*).
 
 ---
@@ -35,7 +55,7 @@ Dilakukan **sekali, sebelum pertama kali menjalankan aplikasi**. Pastikan layana
    ```powershell
    php setup.php
    ```
-   > **Catatan:** Skrip ini secara otomatis membuat database `forafa_db`, ke-13 tabelnya (`users`, `sessions`, `interactions`, `voting_questions`, `responses`, `response_identities`, `voting_answers`, `email_otps`, `interaction_participants`, `recommendation_rules`, `recommendation_results`, `rate_limits`, `notifications`), serta mengisi data awal (*seed data*) — termasuk akun demo pada tabel Akun Demo di bawah.
+   > **Catatan:** Skrip ini secara otomatis membuat database `forafa_db`, ke-18 tabelnya (`users`, `sessions`, `interactions`, `voting_questions`, `responses`, `response_identities`, `voting_answers`, `email_otps`, `interaction_participants`, `recommendation_rules`, `recommendation_results`, `rate_limits`, `notifications`, `identity_review_cases`, `platform_policies`, `policy_violations`, `user_violations`, `user_sanctions`), serta mengisi data awal (*seed data*) — termasuk akun demo pada tabel Akun Demo di bawah.
 5. Kembali ke folder root proyek sebelum lanjut ke Langkah 2:
    ```powershell
    cd ..

@@ -8,11 +8,17 @@ declare(strict_types=1);
 function registerApiRoutes(Router $router): void {
     // Health Check & Root
     $healthCheck = function() {
+        // SHA commit yang sedang berjalan, supaya health check membuktikan
+        // versi yang terdeploy — bukan sekadar "status ok" dari versi lama.
+        // Vercel mengisi VERCEL_GIT_COMMIT_SHA otomatis; platform lain bisa
+        // mengisi APP_COMMIT_SHA. Kosong bila tidak diketahui (lokal).
+        $commitSha = getenv('APP_COMMIT_SHA') ?: getenv('VERCEL_GIT_COMMIT_SHA') ?: '';
         ApiResponse::json([
             'status' => 'ok',
             'service' => 'Forafa-App Backend API',
             'technology' => 'PHP Native + MySQL',
             'version' => '1.0.0',
+            'commit' => $commitSha !== '' ? substr($commitSha, 0, 7) : null,
             'timestamp' => gmdate('Y-m-d\TH:i:s\Z'),
         ], 200);
     };

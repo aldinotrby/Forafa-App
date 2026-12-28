@@ -294,3 +294,22 @@ Menyimpan status tingkat peringatan aktif dan masa berlaku konsekuensi untuk set
 | `suspended_until` | `DATETIME` | YES | `NULL` | Batas akhir penangguhan sementara (Level 3) |
 | `last_violation_at` | `DATETIME` | YES | `NULL` | Waktu pelanggaran terakhir |
 | `updated_at` | `DATETIME` | NO | `CURRENT_TIMESTAMP` | Waktu pembaruan status sanksi |
+
+
+---
+
+## Pembaruan Skema Final v1.0.0 (18 Tabel)
+
+Skema final `server/database.sql` terdiri dari 18 tabel. Dua tabel sistem peringatan berikut melengkapi kamus data ini.
+
+### Tabel `user_violations`
+
+Mencatat setiap pelanggaran pengguna/aktor: `id`, `user_id` (FK ke `users`), `actor_key`, `violation_type`, `severity` (default `medium`), `points` (default 2), `warning_level_at_event`, `consequence_applied` (default `none`), `endpoint`, `description`, `issued_by`, `is_resolved`, `resolved_note`, `resolved_at`, `expires_at`, `created_at`.
+
+### Tabel `user_sanctions`
+
+Menyimpan akumulasi sanksi per aktor: `id`, `user_id` (FK ke `users`, ON DELETE CASCADE), `actor_key` (unik), `total_points`, `warning_level`, `sanction_status` (default `active`), `restricted_until`, `suspended_until`, `last_violation_at`, `updated_at`.
+
+### Kolom Peringatan pada Tabel `users`
+
+Tabel `users` memiliki kolom `warning_points` INT NOT NULL DEFAULT 0 dan `warning_level` INT NOT NULL DEFAULT 0 untuk akumulasi poin dan level peringatan pengguna.

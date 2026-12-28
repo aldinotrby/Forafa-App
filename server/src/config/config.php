@@ -70,6 +70,13 @@ if (!function_exists('env')) {
     }
 }
 
+// Fail-closed (Tugas 7): di production backend menolak berjalan tanpa
+// JWT_SECRET dari variabel lingkungan, agar tidak diam-diam memakai
+// nilai bawaan yang terbaca di repositori publik.
+if (env('APP_ENV', 'development') === 'production' && (string) env('JWT_SECRET', '') === '') {
+    throw new RuntimeException('JWT_SECRET wajib diisi di production.');
+}
+
 return [
     'app' => [
         'name' => env('APP_NAME', 'Forafa-App Backend API'),
@@ -89,7 +96,7 @@ return [
         'ssl_ca' => env('DB_SSL_CA', '/etc/ssl/certs/ca-certificates.crt'),
     ],
     'jwt' => [
-        'secret' => env('JWT_SECRET', 'forafa_secret_key_native_php_2026_change_in_production'),
+        'secret' => env('JWT_SECRET', ''),
         'expire_minutes' => (int) env('JWT_EXPIRE_MINUTES', 1440),
     ],
     'session' => [

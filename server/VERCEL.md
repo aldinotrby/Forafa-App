@@ -35,6 +35,16 @@ terunggah dan tetap diblokir 404 oleh entry point).
 | `CLOUDINARY_API_KEY` | API key Cloudinary |
 | `CLOUDINARY_API_SECRET` | API secret Cloudinary |
 | `CORS_ALLOWED_ORIGINS` | Origin frontend, mis. `https://forafa.vercel.app` |
+| `SENTRY_DSN` | DSN proyek Sentry backend PHP (Tugas 7); kosong = Sentry nonaktif |
+| `SENTRY_ENVIRONMENT` | `production` |
+| `SENTRY_TRACES_SAMPLE_RATE` | `0.0` (error saja) sampai `1.0` |
+
+Sentry SDK PHP (`sentry/sentry`, lihat `composer.json`) dipasang runtime
+`vercel-php` lewat Composer saat build; folder `vendor/` lokal tidak ikut
+terunggah (`.vercelignore`). Inisialisasi ada di `src/config/sentry.php`,
+dipanggil dari `src/index.php`; galat 500 dari Router dikirim lewat
+`Sentry\captureException` tanpa info pengguna/cookie/body request. DSN asli hanya
+di variabel lingkungan hosting, tidak pernah di kode/repositori.
 
 ## Batasan serverless
 

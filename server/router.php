@@ -23,5 +23,11 @@ if ($uri !== '/' && file_exists(__DIR__ . $uri) && !is_dir(__DIR__ . $uri)) {
     return false;
 }
 
+// Front-controller selalu di root. Tanpa ini, keberadaan folder api/
+// (entry Vercel) membuat PHP built-in server mengisi
+// SCRIPT_NAME=/api/index.php untuk request /api/v1/... dan Router
+// membuang awalan /api sehingga rute tidak ditemukan.
+$_SERVER['SCRIPT_NAME'] = '/index.php';
+
 // Route all other requests through index.php
 require __DIR__ . '/index.php';

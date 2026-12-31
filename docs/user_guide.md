@@ -6,7 +6,15 @@ Hasilnya dapat dipantau pemilik formulir melalui dashboard analitik.
 
 - Aplikasi online: https://forafa-app.vercel.app
 - Aplikasi online (domain lain): https://forafa.vercel.app
-- API produksi: https://forafa-app-production.up.railway.app/api/v1
+- API produksi: https://forafa-api.vercel.app/api/v1
+
+## Tampilan Dashboard
+
+![Dashboard Forafa-App di produksi](assets/dashboard-produksi.png)
+
+Dashboard pengguna di `forafa.vercel.app`: ringkasan Voting,
+Kritik & Saran, dan Pesan Anonim beserta aktivitas terbaru, dengan
+sumber data REST API (server).
 
 ## Pengunjung Publik
 
@@ -42,7 +50,9 @@ Administrator memiliki seluruh kemampuan User, ditambah:
 
 ## Batasan yang Diketahui
 
-Pengiriman email OTP melalui Gmail SMTP dapat mengalami timeout pada
-Railway Free, sehingga pendaftaran dengan OTP dapat gagal di lingkungan
-produksi. Bila itu terjadi, gunakan masuk dengan Google atau hubungi
-pengelola aplikasi.
+Backend produksi berjalan sebagai PHP serverless di Vercel
+(`forafa-api.vercel.app`) dengan database TiDB, sehingga cold start
+dapat membuat permintaan pertama terasa lebih lambat. Pengiriman email
+OTP melalui Gmail SMTP juga dapat mengalami timeout; bila pendaftaran
+dengan OTP gagal, gunakan masuk dengan Google atau hubungi pengelola
+aplikasi.

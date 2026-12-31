@@ -4,7 +4,7 @@ Dokumen kontrak API final Forafa-App v1.0.0, tanggung jawab Peran 2 (Backend & D
 
 ## Konvensi Umum
 
-- Base URL produksi: `https://forafa-app-production.up.railway.app/api/v1`
+- Base URL produksi: `https://forafa-api.vercel.app/api/v1` (backend mandiri Vercel PHP serverless + TiDB; frontend `forafa.vercel.app` meneruskan `/api` ke alamat ini)
 - Base URL lokal: `http://localhost:8000/api/v1`
 - Format data: JSON UTF-8, kecuali ekspor CSV (`text/csv`).
 - Endpoint terlindungi mewajibkan header `Authorization: Bearer <JWT>` dan sesi server-side yang masih aktif.
@@ -118,6 +118,101 @@ GET /api/v1
 ```
 
 Nilai `timestamp` berubah setiap pemanggilan.
+
+## Contoh Endpoint Utama
+
+Contoh berikut adalah contoh bentuk permintaan/respons, bukan data
+produksi. Token ditulis sebagai `<token>`, bukan nilai asli.
+
+### Login
+
+```http
+POST /api/v1/auth/login
+Content-Type: application/json
+
+{ "id": "forafa", "password": "<kata-sandi>" }
+```
+
+```json
+{
+  "token": "<token>",
+  "user": { "id": "u_xxxxxxxx", "username": "forafa", "role": "User" }
+}
+```
+
+### Membuat Interaksi
+
+```http
+POST /api/v1/interactions
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "kind": "vote", "title": "Contoh Voting", "description": "Pilih satu" }
+```
+
+```json
+{ "id": "i_xxxxxxxx", "kind": "vote", "title": "Contoh Voting", "slug": "contoh-voting" }
+```
+
+### Formulir Publik
+
+```http
+GET /api/v1/public/contoh-voting
+```
+
+```json
+{ "slug": "contoh-voting", "kind": "vote", "title": "Contoh Voting", "is_open": true }
+```
+
+### Mengirim Respons Publik
+
+```http
+POST /api/v1/public/contoh-voting/submit
+Content-Type: application/json
+
+{ "verification": { "id_token": "<id-token-google>" }, "answers": [] }
+```
+
+```json
+{ "detail": "Respons terkirim" }
+```
+
+Voting tanpa identitas Google terverifikasi atau sesi Bearer ditolak
+`422`; suara ganda dari identitas yang sama ditolak `409`.
+
+### Statistik Pengguna
+
+```http
+GET /api/v1/analytics/user-stats
+Authorization: Bearer <token>
+```
+
+```json
+{ "interactions": 6, "responses": 18, "by_kind": { "vote": 2, "feedback": 1, "anon": 3 } }
+```
+
+### Tanda Tangan Unggahan Media
+
+```http
+POST /api/v1/media/sign
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "type": "banner", "mime_type": "image/png", "size": 1024 }
+```
+
+```json
+{ "cloud_name": "<cloud-name>", "signature": "<tanda-tangan>", "timestamp": 0 }
+```
+
+Tanpa token endpoint ini menjawab `401`; tipe atau MIME di luar
+JPG/PNG/WebP (maksimal 5 MB) ditolak `422`.
+
+### Galat
+
+```json
+{ "detail": "Pesan galat yang dapat ditampilkan ke pengguna" }
+```
 
 ## Catatan Keamanan
 

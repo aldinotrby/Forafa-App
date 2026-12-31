@@ -10,3 +10,6 @@ tests/
 forafa-be-server-fixes.patch
 Dockerfile
 .htaccess
+
+# Dependensi Composer dipasang runtime vercel-php saat build.
+vendor/

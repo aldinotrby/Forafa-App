@@ -4,16 +4,28 @@
 [![CD](https://github.com/aldinotrby/Forafa-App/actions/workflows/cd.yml/badge.svg)](https://github.com/aldinotrby/Forafa-App/actions/workflows/cd.yml)
 
 Aplikasi online: https://forafa-app.vercel.app dan https://forafa.vercel.app
-API produksi: https://forafa-app-production.up.railway.app/api/v1
+API produksi: https://forafa-api.vercel.app/api/v1 (backend mandiri Vercel PHP serverless + TiDB; frontend meneruskan `/api` ke alamat ini)
 Rilis: https://github.com/aldinotrby/Forafa-App/releases/tag/v1.0.0
 
 ## Anggota Tim
 
 | Peran | Nama | GitHub |
 | --- | --- | --- |
-| Peran 1 — Frontend & Client | Aldino | aldinotrby |
-| Peran 2 — Backend & Database | Mukhammad Arya Maulana | AryaMaulana192 |
-| Peran 3 — DevOps & Keamanan | Fawwaz | FawwazMaulana |
+| Peran 1 — Frontend & Client | M. Trio Bayu Aldino (2413020046) | aldinotrby |
+| Peran 2 — Backend & Database | Mukhammad Arya Maulana (2413020038) | AryaMaulana192 |
+| Peran 3 — DevOps & Keamanan | Fawwaz Maulana N (2413020056) | FawwazMaulana |
+
+## Diagram Arsitektur
+
+![Diagram arsitektur Forafa-App](docs/architecture_diagram.png)
+
+Frontend React di Vercel (`forafa.vercel.app`) memanggil REST API
+`/api/v1` yang diteruskan ke backend mandiri PHP serverless di Vercel
+(`forafa-api.vercel.app`) dengan database TiDB (MySQL-compatible),
+media di Cloudinary, verifikasi pemilih Google Identity Services, dan
+error logging Sentry di frontend maupun backend. Jalur CD tim ke
+Railway tetap ada di `cd.yml`, tetapi produksi yang melayani pengguna
+adalah backend mandiri tersebut.
 
 ## Diagram ERD Final
 

@@ -4,8 +4,7 @@ Forafa-App dipakai untuk membuat formulir voting, kritik & saran, dan
 pesan anonymous, lalu membagikan tautan publiknya kepada pengisi.
 Hasilnya dapat dipantau pemilik formulir melalui dashboard analitik.
 
-- Aplikasi online: https://forafa-app.vercel.app
-- Aplikasi online (domain lain): https://forafa.vercel.app
+- Aplikasi online: https://forafa.vercel.app
 - API produksi: https://forafa-api.vercel.app/api/v1
 
 ## Tampilan Dashboard
@@ -28,6 +27,11 @@ Pengunjung publik tidak wajib memiliki akun untuk mengisi formulir.
 5. Tekan tombol kirim. Pengiriman ganda dari identitas yang sama ditolak
    oleh server.
 
+![Formulir publik Forafa-App](assets/formulir-publik.png)
+
+Formulir publik voting: judul, keterangan, masa aktif, dan pilihan
+jawaban yang diisi pengunjung, dengan verifikasi Google sebelum kirim.
+
 ## User
 
 1. Daftar dengan email dan kode OTP, atau masuk dengan Google.
@@ -47,6 +51,11 @@ Administrator memiliki seluruh kemampuan User, ditambah:
 - memeriksa kasus identitas kembar atau ambigu;
 - menerbitkan dan menyelesaikan peringatan pengguna;
 - membaca catatan pelanggaran kebijakan.
+
+![Panel moderasi admin Forafa-App](assets/panel-admin.png)
+
+Panel admin: statistik keseluruhan, daftar pengguna, dan moderasi
+kasus identitas kembar serta peringatan pengguna.
 
 ## Batasan yang Diketahui
 

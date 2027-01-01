@@ -3,7 +3,7 @@
 [![CI](https://github.com/aldinotrby/Forafa-App/actions/workflows/ci.yml/badge.svg)](https://github.com/aldinotrby/Forafa-App/actions/workflows/ci.yml)
 [![CD](https://github.com/aldinotrby/Forafa-App/actions/workflows/cd.yml/badge.svg)](https://github.com/aldinotrby/Forafa-App/actions/workflows/cd.yml)
 
-Aplikasi online: https://forafa-app.vercel.app dan https://forafa.vercel.app
+Aplikasi online: https://forafa.vercel.app
 API produksi: https://forafa-api.vercel.app/api/v1 (backend mandiri Vercel PHP serverless + TiDB; frontend meneruskan `/api` ke alamat ini)
 Rilis: https://github.com/aldinotrby/Forafa-App/releases/tag/v1.0.0
 

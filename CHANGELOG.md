@@ -33,16 +33,20 @@ kritik & saran, dan pesan anonymous dengan dashboard analitik.
   (`forafa-api.vercel.app`) + TiDB; jalur CD tim ke Railway tetap ada
   tetapi bukan yang melayani produksi.
 
-## [Belum dirilis] - 2026-12-31
+## [1.0.1] - 2027-01-01
 
 ### Ditambahkan
 
 - Sentry aktif di frontend dan backend produksi: DSN terisi di Vercel,
   `Sentry.ErrorBoundary` ter-merge, source maps Vite terunggah saat
   build, dan SDK PHP backend terpasang (PR #99, #100, #102, #104).
+- URL produksi kanonik tunggal: frontend `https://forafa.vercel.app`,
+  API `https://forafa-api.vercel.app/api/v1` (health check memuat
+  field `commit` sesuai head `main`).
 - Dokumentasi portofolio akhir: diagram arsitektur di README, nama
   anggota lengkap, alamat API backend mandiri di README, spesifikasi
   API, dan panduan pengguna, contoh JSON endpoint utama, serta
   screenshot dashboard produksi di panduan pengguna.
 
+[1.0.1]: https://github.com/aldinotrby/Forafa-App/releases/tag/v1.0.1
 [1.0.0]: https://github.com/aldinotrby/Forafa-App/releases/tag/v1.0.0
